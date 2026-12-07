@@ -1,6 +1,6 @@
 # Generic task intake for Switchboard
 
-**Resume here** — T1, define the first contract and fixture callers. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation. The current host exposes POST /sessions.
+**Resume here** — T2, persist requests and register the routes on configured hosts. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation. The current host exposes POST /sessions.
 
 ## Ownership and first contract
 
@@ -23,7 +23,7 @@ Derive the source application from its configured credential. Persist the accept
 Commit each checked step with its verification result here. Keep Resume here current. Split independently shippable tools and harness adapters into individual commits and record each before starting the next.
 
 - [x] T0. Write this design and implementation runbook. Checked the example requests against the proposed envelope and identified the existing host session API as the launch boundary.
-- [ ] T1. Put the versioned schema, examples and contract tests together. Require meaningful instructions, bound request size, and accept arbitrary JSON object keys inside context. Authenticate the application and authorize lookup by owner. Test missing fields, unsupported versions, both fixture clients and a new context field accepted without a server change.
+- [x] T1. Put the versioned schema, examples and contract tests together. Require meaningful instructions, bound request size, and accept arbitrary JSON object keys inside context. Authenticate the application and authorize lookup by owner. Test missing fields, unsupported versions, both fixture clients and a new context field accepted without a server change.
 - [ ] T2. Add a durable task store with task ID, caller identity, request, status, attempt/session links, events and result. Record acceptance before dispatch. Scope deduplication keys to the caller, return the existing task for identical retries and report a conflict for incompatible reuse. Test concurrent requests, process restart, and two callers using the same key.
 - [ ] T3. Gate every launch, including child tasks and escalation. Atomically reserve capacity, check relevant existing work, enforce configured concurrency, deadlines and cooldowns. Put the proposed JEV decision immediately before provisioning and record its reason. If a required gate is unavailable, leave the task pending with a visible reason. Set operational thresholds with the owner before enabling automated dispatch. Advertise token limits only for profiles where consumption can be measured and bounded.
 - [ ] T4. Resolve requested host, profile and workspace against server-owned allowlists. Use configured low-cost defaults and permitted fallback profiles. Persist a stable attempt key before invoking POST /sessions. Reconcile ambiguous create outcomes against the selected host before retry or fallback. Test crashes around creation, host unavailability and persistent tmux reattachment. Reject requested permission restrictions that the chosen runtime cannot enforce.
@@ -37,3 +37,4 @@ Commit each checked step with its verification result here. Keep Resume here cur
 ## Release decisions
 
 Record approved profile-to-host mappings, JEV policy, budget thresholds, retention, callback authentication and each harness's verified delivery capabilities as their checkpoints land. The first useful release is authenticated intake through explicit result lookup, exercised by two different clients. More advanced tools can ship independently.
+T1 implements the v1 HTTP contract in packages/host/src/tasks/intake.ts. Requests are bounded to 64 KiB. Both caller fixtures, isolation and invalid envelopes passed using Fastify injection. Workspace typecheck passed.
