@@ -20,11 +20,12 @@ export class LaunchGate {
 
   expireReservations() {
     const now = Date.now();
+    if (!this.db.prepare("SELECT 1 FROM launch_slots WHERE expires BETWEEN 1 AND ? LIMIT 1").get(now)) return;
     this.db.exec("SAVEPOINT expire_gate");
     try {
       this.db.prepare(`INSERT INTO task_events(task_id,at,kind)
         SELECT task,?,'Launch deadline expired' FROM launch_slots WHERE expires BETWEEN 1 AND ?`).run(now, now);
-      this.db.prepare(`UPDATE intake_history SET reason='Launch deadline expired'
+      this.db.prepare(`UPDATE intake_history SET reason=reason || ' · Launch deadline expired'
         WHERE task IN (SELECT task FROM launch_slots WHERE expires BETWEEN 1 AND ?)
         AND id IN (SELECT min(id) FROM intake_history WHERE task IS NOT NULL GROUP BY task)`).run(now);
       this.db.prepare(`UPDATE tasks SET status='held' WHERE id IN

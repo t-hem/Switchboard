@@ -43,8 +43,7 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       const status = reply.statusCode;
       const reason = status === 202 ? (req.newTask ? "Received" : "Duplicate request; existing task reused")
         : result.message ?? result.error ?? ("HTTP " + status);
-      const id = store.gate.record(source, result.id ?? null, source ? req.body : null, status, result, reason);
-      if (req.newTask && status === 202) store.gate.check(id, source, result.id, req.body as TaskRequest);
+      if (!req.newTask || status !== 202) store.gate.record(source, result.id ?? null, source ? req.body : null, status, result, reason);
       return payload;
     });
     api.post("/tasks", { bodyLimit: 65536 }, async (req, reply) => {

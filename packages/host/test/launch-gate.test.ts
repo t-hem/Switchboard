@@ -36,3 +36,27 @@ test("intake audits each HTTP request and reserves capacity before calling JEV",
   assert.equal(store.gate.detail(Number(rows[6]?.id))?.request, null);
   assert.equal((store.gate.detail(Number(rows[4]?.id))?.jev_response as any).body.model, "fixture-version");
 });
+
+test("JEV approval expires and a provider error leaves the task held", async () => {
+  const store = new TaskStore(":memory:", "fixture", { ...defaultPolicy, cooldownMs: 0 }, async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.state.instructions === "offline") throw new Error("transport unavailable");
+    return Response.json({ model: "fixture", answers: { launch: { type: "noul", noul: 0.95 } } });
+  });
+  try {
+    store.gate.setEnabled(true);
+    const allowed = store.accept("alpha", { version: 1, instructions: "proceed" });
+    const failed = store.accept("beta", { version: 1, instructions: "offline" });
+    await store.gate.drain();
+    assert.equal(store.lookup("alpha", allowed.id)?.status, "ready");
+    assert.equal(store.lookup("beta", failed.id)?.status, "held");
+    assert.match(String(store.gate.list()[0]?.reason), /transport unavailable/);
+  } finally { store.close(); }
+  const short = new TaskStore(":memory:", undefined, { ...defaultPolicy, deadlineMs: 1 });
+  try {
+    const task = short.accept("alpha", { version: 1, instructions: "expires" });
+    await new Promise(resolve => setTimeout(resolve, 8));
+    assert.equal(short.lookup("alpha", task.id)?.status, "held");
+    assert.match(String(short.gate.list()[0]?.reason), /JEV off.*deadline expired/);
+  } finally { short.close(); }
+});

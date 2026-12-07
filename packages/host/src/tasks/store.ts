@@ -30,10 +30,10 @@ export class TaskStore {
   }
 
   submit(source: string, request: TaskRequest): string {
-    return this.accept(source, request).id;
+    return this.accept(source, request, false).id;
   }
 
-  accept(source: string, request: TaskRequest) {
+  accept(source: string, request: TaskRequest, audit = true) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       if (request.deduplication_key !== undefined) {
@@ -52,7 +52,9 @@ export class TaskStore {
       this.db.prepare("INSERT INTO tasks(id,source,request,retry_key,status,created_at) VALUES(?,?,?,?,'queued',?)")
         .run(id, source, JSON.stringify(request), request.deduplication_key ?? null, now);
       this.db.prepare("INSERT INTO task_events(task_id,at,kind) VALUES(?,?,'accepted')").run(id, now);
+      const auditId = audit ? this.gate.record(source, id, request, 202, { id }, "Received") : undefined;
       this.db.exec("COMMIT");
+      if (auditId !== undefined) this.gate.check(auditId, source, id, request);
       return { id, created: true };
     } catch (error) {
       this.db.exec("ROLLBACK");
