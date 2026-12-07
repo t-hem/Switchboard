@@ -64,7 +64,20 @@ async function request<T>(
   }
 }
 
+export type GateSettings = { configured: boolean; enabled: boolean };
+export type GateRow = {
+  id: number; at: number; source: string | null; task: string | null; http_status: number; reason: string;
+};
+export type GateDetail = GateRow & { request: unknown; reply: unknown; jev_request: unknown; jev_response: unknown };
+
 export const api = {
+  gate: (entry: HostEntry) => request<GateSettings>(entry, "/task-gate"),
+  setGate: (entry: HostEntry, enabled: boolean) => request<GateSettings>(entry, "/task-gate", {
+    method: "PUT", body: JSON.stringify({ enabled }),
+  }),
+  gateHistory: (entry: HostEntry) => request<GateRow[]>(entry, "/task-gate/requests"),
+  gateDetail: (entry: HostEntry, id: number) => request<GateDetail>(entry, "/task-gate/requests/" + id),
+
   /** Unauthenticated on purpose: distinguishes "offline" from "token is wrong". */
   health: (entry: HostEntry): Promise<Health> => request(entry, "/health", { auth: false }),
 
