@@ -8,7 +8,7 @@ test("two callers share v1 and have separate task inventories", async t => {
   t.after(() => app.close());
   const rows = new Map();
   await registerTaskIntake(app, { jobs: "one", monitor: "two" }, {
-    submit(source, body) { rows.set(source, body); return source; },
+    accept(source, body) { rows.set(source, body); return { id: source, created: true }; },
     lookup(source, id) { return source === id ? rows.get(id) : null; },
   });
   for (const [source, token, context] of [

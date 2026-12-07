@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type { LaunchGate } from "./gate.js";
 import { bearerToken, tokenMatches } from "../auth.js";
 
 export type TaskRequest = {
@@ -9,7 +10,8 @@ export type TaskRequest = {
 };
 
 export interface TaskRepository {
-  submit(source: string, request: TaskRequest): string;
+  accept(source: string, request: TaskRequest): { id: string; created: boolean };
+  gate?: LaunchGate;
   lookup(source: string, id: string): unknown;
 }
 
@@ -34,9 +36,21 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       if (!caller) return reply.code(401).send({ error: "unauthorized" });
       req.taskSource = caller[0];
     });
+    api.addHook("onSend", async (req, reply, payload) => {
+      if (req.method !== "POST" || !store.gate || typeof payload !== "string") return payload;
+      const result = JSON.parse(payload);
+      const source = req.taskSource;
+      const status = reply.statusCode;
+      const reason = status === 202 ? (req.newTask ? "Received" : "Duplicate request; existing task reused")
+        : result.message ?? result.error ?? ("HTTP " + status);
+      const id = store.gate.record(source, result.id ?? null, source ? req.body : null, status, result, reason);
+      if (req.newTask && status === 202) store.gate.check(id, source, result.id, req.body as TaskRequest);
+      return payload;
+    });
     api.post("/tasks", { bodyLimit: 65536 }, async (req, reply) => {
       if (!isTask(req.body)) return reply.code(400).send({ error: "invalid v1 task envelope" });
-      const id = store.submit(req.taskSource, req.body);
+      const { id, created } = store.accept(req.taskSource, req.body);
+      req.newTask = created;
       return reply.code(202).send({ id });
     });
     api.get<{ Params: { id: string } }>("/tasks/:id", async (req, reply) => {
@@ -47,5 +61,5 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
 }
 
 declare module "fastify" {
-  interface FastifyRequest { taskSource: string }
+  interface FastifyRequest { taskSource: string; newTask?: boolean }
 }

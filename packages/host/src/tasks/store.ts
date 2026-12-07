@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import { LaunchGate, type GatePolicy } from "./gate.js";
 import type { TaskRequest } from "./intake.js";
 
 export class TaskStore {
   private readonly db: DatabaseSync;
 
-  constructor(file: string) {
+  readonly gate: LaunchGate;
+
+  constructor(file: string, key?: string, policy?: GatePolicy, send?: typeof fetch) {
     this.db = new DatabaseSync(file);
     this.db.exec(`
       PRAGMA busy_timeout=5000;
@@ -23,9 +26,14 @@ export class TaskStore {
         session_id TEXT, created_at INTEGER NOT NULL
       );
     `);
+    this.gate = new LaunchGate(this.db, key, policy, send);
   }
 
   submit(source: string, request: TaskRequest): string {
+    return this.accept(source, request).id;
+  }
+
+  accept(source: string, request: TaskRequest) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       if (request.deduplication_key !== undefined) {
@@ -36,7 +44,7 @@ export class TaskStore {
             throw Object.assign(new Error("deduplication key already used with different content"), { statusCode: 409 });
           }
           this.db.exec("COMMIT");
-          return String(prior.id);
+          return { id: String(prior.id), created: false };
         }
       }
       const id = randomUUID();
@@ -45,7 +53,7 @@ export class TaskStore {
         .run(id, source, JSON.stringify(request), request.deduplication_key ?? null, now);
       this.db.prepare("INSERT INTO task_events(task_id,at,kind) VALUES(?,?,'accepted')").run(id, now);
       this.db.exec("COMMIT");
-      return id;
+      return { id, created: true };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -53,6 +61,7 @@ export class TaskStore {
   }
 
   lookup(source: string, id: string) {
+    this.gate.expireReservations();
     const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND source=?").get(id, source);
     if (!row) return null;
     return {

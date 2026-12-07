@@ -128,10 +128,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   const applications = deps.hostConfig.taskApplications;
+  let taskStore: import("./tasks/store.js").TaskStore | undefined;
   if (applications && Object.keys(applications).length) {
     const { TaskStore } = await import("./tasks/store.js");
-    const store = new TaskStore(path.join(configDir(), "tasks.sqlite"));
-    app.addHook("onClose", async () => store.close());
+    const store = new TaskStore(path.join(configDir(), "tasks.sqlite"), process.env.OPENROUTER_API_KEY, deps.hostConfig.taskGate);
+    taskStore = store;
+    app.addHook("onClose", async () => { await store.gate.drain(); store.close(); });
     await registerTaskIntake(app, applications, store);
   }
 
@@ -353,6 +355,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         return reply.code(401).send({ error: "unauthorized" });
       }
     });
+
+    const gate = taskStore?.gate;
+    api.get("/task-gate", async () => ({ configured: !!gate, enabled: gate?.enabled() ?? false }));
+    if (gate) {
+      api.put<{ Body: { enabled: boolean } }>("/task-gate", async (req, reply) => {
+        if (typeof req.body?.enabled !== "boolean") return reply.code(400).send({ error: "enabled must be boolean" });
+        gate.setEnabled(req.body.enabled);
+        return { configured: true, enabled: gate.enabled() };
+      });
+      api.get("/task-gate/requests", async () => gate.list());
+      api.get<{ Params: { id: string } }>("/task-gate/requests/:id", async (req, reply) =>
+        gate.detail(Number(req.params.id)) ?? reply.code(404).send({ error: "unknown request" }));
+    }
 
     api.get("/sessions", async (): Promise<Session[]> => deps.sessions.list());
 

@@ -64,6 +64,7 @@ export type AgentsConfig = {
 };
 
 export type HostConfig = {
+  taskGate?: import("./tasks/gate.js").GatePolicy;
   taskApplications?: Record<string, string>;
   port: number;
   token: string;

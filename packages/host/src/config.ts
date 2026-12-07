@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { defaultPolicy } from "./tasks/gate.js";
 import type { AgentDef, AgentsConfig, HostConfig, ResolvedAgent } from "./types.js";
 
 /** Config lives in ~/.switchboard unless SWITCHBOARD_DIR overrides it (used by tests). */
@@ -93,6 +94,19 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
     }
   }
 
+  const taskGate = { ...defaultPolicy };
+  if (raw.taskGate !== undefined) {
+    if (!isRecord(raw.taskGate)) throw new Error("taskGate must be an object");
+    for (const [name, value] of Object.entries(raw.taskGate)) {
+      if (!Object.hasOwn(taskGate, name) || typeof value !== "number" || !Number.isFinite(value)
+          || (name === "threshold" ? value <= 0 || value > 1
+            : !Number.isSafeInteger(value) || value < (name === "cooldownMs" ? 0 : 1))) {
+        throw new Error("Invalid taskGate setting: " + name);
+      }
+      taskGate[name as keyof typeof taskGate] = value;
+    }
+  }
+
   const backend = raw["sessionBackend"] ?? "direct";
   if (backend !== "direct" && backend !== "tmux") throw new Error("sessionBackend must be direct or tmux");
   const tmux = raw["tmux"];
@@ -104,7 +118,7 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
 
   return {
     config: {
-      taskApplications,
+      taskApplications, taskGate,
       sessionBackend: backend,
       tmux: backend === "tmux" ? tmux as HostConfig["tmux"] : undefined,
       port: typeof raw["port"] === "number" ? raw["port"] : DEFAULT_PORT,
