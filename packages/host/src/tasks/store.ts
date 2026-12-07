@@ -1,0 +1,67 @@
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
+import type { TaskRequest } from "./intake.js";
+
+export class TaskStore {
+  private readonly db: DatabaseSync;
+
+  constructor(file: string) {
+    this.db = new DatabaseSync(file);
+    this.db.exec(`
+      PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY, source TEXT NOT NULL, request TEXT NOT NULL, retry_key TEXT,
+        status TEXT NOT NULL, created_at INTEGER NOT NULL, result TEXT,
+        UNIQUE(source, retry_key)
+      );
+      CREATE TABLE IF NOT EXISTS task_events (
+        task_id TEXT NOT NULL REFERENCES tasks(id), at INTEGER NOT NULL, kind TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS task_attempts (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), host TEXT NOT NULL,
+        session_id TEXT, created_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  submit(source: string, request: TaskRequest): string {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (request.deduplication_key !== undefined) {
+        const prior = this.db.prepare("SELECT id, request FROM tasks WHERE source=? AND retry_key=?")
+          .get(source, request.deduplication_key);
+        if (prior) {
+          if (!isDeepStrictEqual(JSON.parse(String(prior.request)), request)) {
+            throw Object.assign(new Error("deduplication key already used with different content"), { statusCode: 409 });
+          }
+          this.db.exec("COMMIT");
+          return String(prior.id);
+        }
+      }
+      const id = randomUUID();
+      const now = Date.now();
+      this.db.prepare("INSERT INTO tasks(id,source,request,retry_key,status,created_at) VALUES(?,?,?,?,'queued',?)")
+        .run(id, source, JSON.stringify(request), request.deduplication_key ?? null, now);
+      this.db.prepare("INSERT INTO task_events(task_id,at,kind) VALUES(?,?,'accepted')").run(id, now);
+      this.db.exec("COMMIT");
+      return id;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  lookup(source: string, id: string) {
+    const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND source=?").get(id, source);
+    if (!row) return null;
+    return {
+      id, source, request: JSON.parse(String(row.request)), status: row.status, createdAt: row.created_at,
+      result: row.result === null ? null : JSON.parse(String(row.result)),
+      events: this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
+      attempts: this.db.prepare("SELECT id,host,session_id FROM task_attempts WHERE task_id=? ORDER BY rowid").all(id),
+    };
+  }
+
+  close() { this.db.close(); }
+}

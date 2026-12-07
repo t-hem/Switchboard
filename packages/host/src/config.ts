@@ -80,6 +80,19 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
   const token = typeof raw["token"] === "string" && raw["token"] ? raw["token"] : null;
   if (!token) throw new Error(`${file} has no "token" — delete the file to regenerate it`);
 
+  const taskApplications: Record<string, string> = Object.create(null);
+  if (raw.taskApplications !== undefined) {
+    if (!isRecord(raw.taskApplications)) throw new Error("taskApplications must map application IDs to tokens");
+    const used = new Set([token]);
+    for (const [source, secret] of Object.entries(raw.taskApplications)) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(source) || typeof secret !== "string" || secret.length < 24 || used.has(secret)) {
+        throw new Error("Each task application needs a valid ID and a unique token of at least 24 characters");
+      }
+      used.add(secret);
+      taskApplications[source] = secret;
+    }
+  }
+
   const backend = raw["sessionBackend"] ?? "direct";
   if (backend !== "direct" && backend !== "tmux") throw new Error("sessionBackend must be direct or tmux");
   const tmux = raw["tmux"];
@@ -91,6 +104,7 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
 
   return {
     config: {
+      taskApplications,
       sessionBackend: backend,
       tmux: backend === "tmux" ? tmux as HostConfig["tmux"] : undefined,
       port: typeof raw["port"] === "number" ? raw["port"] : DEFAULT_PORT,

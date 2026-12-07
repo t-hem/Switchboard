@@ -1,3 +1,6 @@
+import path from "node:path";
+import { configDir } from "./config.js";
+import { registerTaskIntake } from "./tasks/intake.js";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -123,6 +126,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     if (status >= 500) console.error("[http]", err);
     void reply.code(status).send({ error: message });
   });
+
+  const applications = deps.hostConfig.taskApplications;
+  if (applications && Object.keys(applications).length) {
+    const { TaskStore } = await import("./tasks/store.js");
+    const store = new TaskStore(path.join(configDir(), "tasks.sqlite"));
+    app.addHook("onClose", async () => store.close());
+    await registerTaskIntake(app, applications, store);
+  }
 
   // --- unauthenticated ------------------------------------------------------
   // /health is deliberately open: it is how the client tells "host offline" apart

@@ -64,6 +64,7 @@ export type AgentsConfig = {
 };
 
 export type HostConfig = {
+  taskApplications?: Record<string, string>;
   port: number;
   token: string;
   hostLabel: string;
