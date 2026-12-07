@@ -58,5 +58,7 @@ T3 durability check. Task acceptance and its initial inspection record commit to
 Development branch t4-managed-launch uses the sibling Switchboard-t4 worktree. Build and test with Node 22.23.2. Keep fixtures on dedicated ports, config directories, tmux sockets and systemd units.
 
 - [x] Add optional v1 execution preferences (profile, host and workspace IDs) and parse host-owned per-application routes. Each profile lists permitted candidates in cost/preference order. Credentials, cwd, agent and argv come from host.json. Permission fields and raw caller launch options fail validation.
-- [ ] Consume reservations and persist attempt identity before calling the selected host. Reconcile attempts after interruption.
+- [x] Consume reservations and persist attempt identity before calling the selected host. Reconcile attempts after interruption.
 - [ ] Exercise fallback, ambiguous creation, concurrency and real tmux recovery with disposable services.
+
+The dispatcher starts after the intake host binds its listener. Without taskLaunch, the existing gate-only mode remains available. Each authorized task claims a SQLite attempt before sending one create request. Its slot stays occupied while the child runs or its outcome is uncertain. Recovery uses only the recorded host origin and attempt key. Exit releases capacity and moves the task to awaiting_result. A transport failure after dispatch never triggers an automatic second create. Both workspace builds/typechecks and the existing 107 tests passed in the isolated worktree.

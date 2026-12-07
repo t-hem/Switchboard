@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import { TaskDispatcher } from "./dispatch.js";
+import type { TaskLaunch } from "./routing.js";
 import { LaunchGate, type GatePolicy } from "./gate.js";
 import type { TaskRequest } from "./intake.js";
 
@@ -26,6 +28,8 @@ export class TaskStore {
         session_id TEXT, created_at INTEGER NOT NULL
       );
     `);
+    if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
+      this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
     this.gate = new LaunchGate(this.db, key, policy, send);
   }
 
@@ -72,6 +76,10 @@ export class TaskStore {
       events: this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
       attempts: this.db.prepare("SELECT id,host,session_id FROM task_attempts WHERE task_id=? ORDER BY rowid").all(id),
     };
+  }
+
+  dispatcher(config: TaskLaunch, call?: ConstructorParameters<typeof TaskDispatcher>[3]) {
+    return new TaskDispatcher(this.db, config, () => this.gate.expireReservations(), call);
   }
 
   close() { this.db.close(); }

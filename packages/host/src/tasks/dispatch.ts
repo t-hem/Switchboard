@@ -1,0 +1,153 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { TaskRequest } from "./intake.js";
+import { optionsFor, type Destination, type LaunchOption, type TaskLaunch } from "./routing.js";
+
+type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string};
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+function sessionInfo(value: unknown): value is SessionInfo {
+  return record(value) && typeof value.id === "string" && typeof value.idempotencyKey === "string"
+    && (value.status === "running" || value.status === "exited");
+}
+function canLaunch(health: unknown, agent: string) {
+  return record(health) && health.sessionBackend === "tmux" && Array.isArray(health.agents)
+    && health.agents.some(a => record(a) && a.name === agent && a.available === true);
+}
+
+async function hostRequest(target: Destination, route: string, body?: unknown) {
+  const response = await fetch(target.url + route, {
+    method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + target.token, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000), redirect: "error",
+  });
+  if (!response.ok) throw Error("Host returned HTTP " + response.status);
+  return response.json();
+}
+
+// All writers claim under SQLite's write lock. The intent survives any crash between
+// committing the claim, sending POST and persisting the returned session ID.
+export class TaskDispatcher {
+  private timer?: NodeJS.Timeout;
+  private active?: Promise<void>;
+  private stopped = false;
+  constructor(private db: DatabaseSync, private config: TaskLaunch, private expire: () => void, private call = hostRequest) {}
+
+  start() {
+    this.timer = setInterval(() => void this.tick().catch(error => console.error("[task dispatcher]", error)), 1500);
+    this.timer.unref();
+  }
+  async stop() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    await this.active;
+  }
+  tick() {
+    this.active ??= this.run().finally(() => { this.active = undefined; });
+    return this.active;
+  }
+
+  private transaction<T>(work: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try { const result = work(); this.db.exec("COMMIT"); return result; }
+    catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+
+  private event(task: string, message: string) {
+    this.db.prepare("INSERT INTO task_events VALUES(?,?,?)").run(task, Date.now(), message);
+    this.db.prepare(`UPDATE intake_history SET reason=reason || ' · ' || ?
+      WHERE id=(SELECT min(id) FROM intake_history WHERE task=?)`).run(message, task);
+  }
+
+  private hold(task: string, reason: string) {
+    this.transaction(() => {
+      if (!this.db.prepare("UPDATE tasks SET status='held' WHERE id=? AND status='ready'").run(task).changes) return;
+      this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
+      this.event(task, reason);
+    });
+  }
+
+  private claim(task: string, option: LaunchOption, origin: string) {
+    return this.transaction(() => {
+      const now = Date.now();
+      const changed = this.db.prepare(`UPDATE tasks SET status='launching' WHERE id=? AND status='ready'
+        AND EXISTS(SELECT 1 FROM launch_slots WHERE task=? AND expires>?)`).run(task, task, now);
+      if (!changed.changes) return null;
+      const key = "task-" + randomUUID();
+      this.db.prepare(`INSERT INTO task_attempts(id,task_id,host,created_at,plan) VALUES(?,?,?,?,?)`)
+        .run(key, task, option.host, now, JSON.stringify({ ...option, origin }));
+      // -1 owns capacity through launch, reconciliation and execution. A missing
+      // or unreachable session cannot release it without positive exit evidence.
+      this.db.prepare("UPDATE launch_slots SET expires=-1 WHERE task=?").run(task);
+      this.event(task, "Launching " + option.agent + " on " + option.host);
+      return key;
+    });
+  }
+
+  private observe(task: string, key: string, session: unknown) {
+    if (!sessionInfo(session) || session.idempotencyKey !== key) throw Error("Invalid session acknowledgement");
+    this.transaction(() => {
+      const attempt = this.db.prepare("SELECT session_id FROM task_attempts WHERE id=?").get(key);
+      if (!attempt || (attempt.session_id && attempt.session_id !== session.id)) throw Error("Session identity changed");
+      this.db.prepare("UPDATE task_attempts SET session_id=? WHERE id=?").run(session.id, key);
+      const status = session.recovery ? "reconciling" : session.status === "running" ? "running" : "awaiting_result";
+      if (!this.db.prepare("UPDATE tasks SET status=? WHERE id=? AND status IN ('launching','running','reconciling') AND status<>?").run(status, task, status).changes) return;
+      if (status === "awaiting_result") this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
+      this.event(task, status === "awaiting_result" ? "Session exited; awaiting explicit result" : "Session " + status);
+    });
+  }
+
+  private uncertain(task: string) {
+    this.transaction(() => {
+      if (this.db.prepare("UPDATE tasks SET status='reconciling' WHERE id=? AND status IN ('running','launching')").run(task).changes)
+        this.event(task, "Session outcome uncertain; checking the original host");
+    });
+  }
+
+  private async run() {
+    const attempts = this.db.prepare(`SELECT a.* FROM task_attempts a JOIN tasks t ON t.id=a.task_id
+      WHERE t.status IN ('launching','reconciling','running') AND a.plan IS NOT NULL`).all();
+    const inventories = new Map<string, Promise<unknown>>();
+    for (const attempt of attempts) {
+      if (this.stopped) return;
+      const host = String(attempt.host), task = String(attempt.task_id), key = String(attempt.id);
+      const target = this.config.hosts[host];
+      try {
+        if (!target || target.url !== JSON.parse(String(attempt.plan)).origin) throw Error("Host configuration changed");
+        if (!inventories.has(host)) inventories.set(host, this.call(target, "/sessions"));
+        const sessions = await inventories.get(host)!;
+        const match = Array.isArray(sessions) && sessions.find(s => sessionInfo(s) && s.idempotencyKey === key);
+        if (!match) throw Error("Attempt missing from inventory");
+        this.observe(task, key, match);
+      } catch { this.uncertain(task); }
+    }
+    this.expire();
+    const ready = this.db.prepare("SELECT id,source,request FROM tasks WHERE status='ready' ORDER BY created_at").all();
+    for (const row of ready) {
+      if (this.stopped) return;
+      const task = String(row.id);
+      const options = optionsFor(this.config, String(row.source), JSON.parse(String(row.request)) as TaskRequest);
+      let reason = "No permitted launch profile matches this request";
+      for (const option of options) {
+        const target = this.config.hosts[option.host]!;
+        try {
+          const health = await this.call(target, "/health");
+          if (!canLaunch(health, option.agent)) {
+            reason = "No configured tmux host has an available agent for this profile"; continue;
+          }
+        } catch { reason = "Configured launch host unavailable"; continue; }
+        if (this.stopped) return;
+        const key = this.claim(task, option, target.url);
+        if (key) {
+          try {
+            const session = await this.call(target, "/sessions", { agent: option.agent, cwd: option.cwd,
+              requiredBackend: "tmux", extraArgs: option.args ?? [], label: String(row.source) + " · " + task, idempotencyKey: key });
+            this.observe(task, key, session);
+          } catch { this.uncertain(task); }
+        }
+        break;
+      }
+      this.hold(task, reason);
+    }
+  }
+}

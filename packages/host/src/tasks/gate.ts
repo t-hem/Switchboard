@@ -86,7 +86,7 @@ export class LaunchGate {
     this.db.exec("BEGIN IMMEDIATE");
     let block = "";
     try {
-      const count = this.db.prepare("SELECT count(*) AS n FROM launch_slots WHERE source=? AND expires>?").get(source, now);
+      const count = this.db.prepare("SELECT count(*) AS n FROM launch_slots WHERE source=? AND (expires=-1 OR expires>?)").get(source, now);
       const last = this.db.prepare("SELECT max(started) AS at FROM launch_slots WHERE source=?").get(source);
       if (Number(count?.n) >= p.concurrency) block = "Application concurrency limit reached";
       else if (last?.at != null && now - Number(last.at) < p.cooldownMs) block = "Application cooldown is active";

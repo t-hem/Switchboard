@@ -60,6 +60,7 @@ type StreamQuery = { token?: string; clientId?: string; clientLabel?: string; di
 type ClaimBody = { clientId?: unknown; clientLabel?: unknown };
 
 type CreateSessionBody = {
+  requiredBackend?: unknown;
   agent?: unknown;
   cwd?: unknown;
   cols?: unknown;
@@ -133,6 +134,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { TaskStore } = await import("./tasks/store.js");
     const store = new TaskStore(path.join(configDir(), "tasks.sqlite"), process.env.OPENROUTER_API_KEY, deps.hostConfig.taskGate);
     taskStore = store;
+    const dispatcher = deps.hostConfig.taskLaunch && store.dispatcher(deps.hostConfig.taskLaunch);
+    if (dispatcher) {
+      app.addHook("onListen", async () => dispatcher.start());
+      app.addHook("preClose", async () => dispatcher.stop());
+    }
     app.addHook("onClose", async () => { await store.gate.drain(); store.close(); });
     await registerTaskIntake(app, applications, store);
   }
@@ -373,6 +379,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
     api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply): Promise<Session> => {
       const body = req.body ?? {};
+      if (body.requiredBackend !== undefined && body.requiredBackend !== (deps.hostConfig.sessionBackend ?? "direct"))
+        throw new SessionError("Required session backend is unavailable", 409);
       const agent = asString(body.agent);
       const cwd = asString(body.cwd);
       if (!agent) throw new SessionError("agent is required", 400);
