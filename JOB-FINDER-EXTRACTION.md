@@ -1,13 +1,13 @@
 # Extract the job-finder application
 
-**Resume here** — E1, establish the baseline. Source is Switchboard on master. Destination is the existing sibling job-finder on main. The HTTP session adapter lets the projects deploy independently throughout the move.
+**Resume here** — E2, import tracked sources into job-finder. Source is Switchboard on master. Destination is the existing sibling job-finder on main. The HTTP session adapter lets the projects deploy independently throughout the move.
 
 ## Checkpoints
 
 Check a box only after recording the actual check result here. Commit each step separately. When a step changes both repositories, commit the destination first and record its revision here. Inspect git status in both checkouts before resuming an interrupted step.
 
 - [x] E0. Write this extraction runbook. Verified the two package manifests, existing destination, root scripts, web settings integration and rollout fixture against the checkout.
-- [ ] E1. Capture source and destination commits and local edits. Select Node 22.23.2 using the source .nvmrc. Run the jobs build, typecheck and tests below and record actual outcomes. Use the source revision as the import manifest.
+- [x] E1. Capture source and destination commits and local edits. Select Node 22.23.2 using the source .nvmrc. Run the jobs build, typecheck and tests below and record actual outcomes. Use the source revision as the import manifest.
 - [ ] E2. Import tracked sources into job-finder. Use git archive at the recorded revision for packages/jobs, packages/jobs-ui, JOB-APPLICATION-PLAN.md, JOB-SOURCES-RESEARCH.md, JOBS-OPERATIONS.md and JOBS-REVIEW-2026-09-17.md. Extract into the existing checkout after checking for path collisions. Preserve its Git history, README and ignore rules. Verify imported file contents against the archive. Keep source revision in the destination commit message. Include jobs-specific verification and handoff notes from TESTING.md and IMPLEMENTATION-HANDOFF.md.
 - [ ] E3. Provide standalone root setup, build, test, typecheck and start scripts using the existing jobs wrappers. Copy the runtime pin and merge ignore rules for build output, runtime data and dependencies. Keep the sibling package layout used to serve the UI. Rewrite install and recovery instructions. Audit scripts and tests for cwd assumptions. In particular, dashboard.mjs spawns packages/host/dist/index.js and runs Switchboard web acceptance. Separate standalone dashboard checks from optional integration checks using an explicitly configured test host. Keep host/web regression coverage in Switchboard.
 - [ ] E4. Verify from a clean destination checkout on Linux. Install with the package lock, build both packages, typecheck and compare unit results to E1. Run scheduling, review and rollout fixtures with the browser configured. Confirm the web UI loads. Verify the session adapter against a disposable authenticated host. Record skip messages separately from passes. Verify all standalone checks run with the source checkout unavailable.
@@ -43,3 +43,5 @@ Carry forward the jobs review as the release checklist. Open items include the P
 ## Recovery record
 
 Append the baseline, destination commits, check results and any partial-step notes here as work proceeds.
+
+E1 verified on Node 22.23.2 using installed dependencies. Import source 55f1d8c. Destination c35912e was clean on main. Both jobs packages built, service typecheck passed, and the unit suite passed 151/151 with zero skips. A clean dependency install and Chromium rehearsal belong to E4. Unrelated source worktree entries observed before baseline were packages/host/acceptance/fixtures/display-agent.mjs, packages/web/acceptance/display.mjs, packages/web/src/hooks/useTerminal.ts and restore-machine.sh.
