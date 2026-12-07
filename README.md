@@ -13,12 +13,7 @@ transport and dispatch only.
 
 See [`switchboard-spec.md`](./switchboard-spec.md) for the full specification.
 
-Switchboard is deliberately small, and stays that way by pushing everything that
-reasons about the *work* into separate programs that call its HTTP API. Two are
-planned — a PR review loop and a job-application pipeline — and spec §9 records both,
-along with the three API properties they depend on that look like oversights and are
-not. Spec §2's exclusions ("no database", "no persistence", "no pipelines") scope the
-**daemon and client**, not the programs built on top.
+External applications call the host over HTTP. Job Finder runs independently. See the [extraction record](JOB-FINDER-EXTRACTION.md) and [task intake roadmap](GENERIC-TASK-INTAKE.md).
 
 ## Status
 
@@ -434,12 +429,6 @@ packages/web    React + Vite + Tailwind static client (xterm.js)
   src/components/         session list, terminal, modals, banners
   acceptance/             browser-driven acceptance
 
-packages/jobs   Linux-only optional add-on (separate service, own token, own SQLite)
-  src/adapters/           source, spawner, invocation and application adapter registries
-  src/{discovery,screening,library,resume,preparation,submission,records,health}.ts
-  src/{scheduler,queue,reviews,policies,browser,form,artifacts,backup,data-cli}.ts
-  acceptance/             disposable-service harnesses (see JOBS-OPERATIONS.md)
-packages/jobs-ui  static dashboard/settings/review client served by the jobs service
 ```
 
 ## Linux session recovery
@@ -447,27 +436,5 @@ packages/jobs-ui  static dashboard/settings/review client served by the jobs ser
 An opt-in tmux backend can retain Linux agents across HTTP daemon restarts. It requires
 an independently supervised tmux owner and per-session systemd user scopes. See
 [LINUX-SESSIONS.md](LINUX-SESSIONS.md) for configuration, display guarantees and offline
-recovery, and [JOB-APPLICATION-PLAN.md](JOB-APPLICATION-PLAN.md) for rollout status.
+recovery.
 The default/direct backend and Windows still terminate sessions during shutdown.
-
-## Optional jobs application
-
-The Linux-only jobs app is a separate package and service, disabled by default.
-It provides versioned settings, a dashboard, durable review decisions and evidence
-downloads, posting import with archived text/screenshot evidence (manual text or
-browser capture through a configured, already-installed Chrome), and a versioned
-career library that renders a structured text resume from your own bullets placed into
-base templates (PDF output is deferred), explainable screening, application preparation
-against the employer's own form through one supervised Chromium, a review package with
-manifest-hash approval, gated submission with operator reconciliation of any unconfirmed
-send, and complete records with a self-contained export that verifies offline. Scheduling,
-agent runs and submission stay off until you enable them, and enabling them disables
-nothing but dispatch. The **model-driven tailoring pass is not wired yet** — its tool
-bridge does not exist — and no live board crawl or real-site form adapter ships by
-default, so a real application is completed by hand with an operator-recorded receipt.
-Notifications and PDF are deliberately not implemented. Configure its origin in
-Switchboard Settings for an optional Jobs link. Enter the separate jobs token in the Jobs
-app itself. Root/core installation remains independent.
-See [JOBS-OPERATIONS.md](JOBS-OPERATIONS.md) for install/operate/recover,
-[packages/jobs/README.md](packages/jobs/README.md) for the API, and
-[packages/jobs/DATABASE.md](packages/jobs/DATABASE.md) for the actual schema.

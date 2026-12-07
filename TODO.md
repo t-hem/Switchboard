@@ -1,50 +1,6 @@
 # TODO
 
-Implementation status (2026-09-17): Linux recovery steps 1a–1d are implemented,
-verified and deployed, including a real coding-agent self-restart. Jobs steps 2–6 are
-complete and verified on Linux: isolated scaffold, persistence, dashboard/review UI,
-posting import/capture with archived evidence, and the versioned career library with
-bullet-based structured resume rendering (PDF deferred by operator decision). Step 7a
-(persona loading/validation, scoped tools and invocation contract) and 7b (the two-pass
-runner with tracked runs, result validation, resume versions and review items) are
-complete with **placeholder** personas/tools at model
-`openrouter/deepseek/deepseek-v4.1-flash`; 7c added the generic host `idempotencyKey`
-(`POST /sessions`) plus jobs-side rediscovery and superseded-result refusal; step 8 added
-discovery scheduling with paginated checkpoints and explainable, non-converting screening
-(schema 4). Step 9 is complete: the application-adapter contract and preparation/preflight core
-(evidence checks, blocking rules, immutable draft manifest, handoffs), the supervised
-browser with verifiable crash cleanup and real form filling against a fixture site
-(`acceptance/forms.mjs`), preparation/review/approve/resolve/manual-completion routes with
-automatic invalidation of a stale approval, and the `jobs-ui` review screen
-(`acceptance/review.mjs`). Step 10 added controlled submission: the adapter `submit` contract, audited per-site
-policy revisions, every gate and the evidence rechecked at send time, an atomically claimed
-intent (double clicks and two workers cannot both send), receipts stored as evidence,
-`unknown` for unconfirmable sends with explicit operator reconciliation, and a startup sweep
-that turns an interrupted send into `unknown` rather than a retry. Step 11 added complete
-application records (both resume passes, persona/prompt/skills, tool results, decisions,
-receipts), a self-contained export reconstructible offline with no database, storage health
-that names every gap, queue repair that never retries an interrupted submission, and a
-read-only restore that refuses writes. All of it is now merged to `master` and every stage
-branch is deleted. Step 12 is in progress: `JOBS-OPERATIONS.md` documents install through
-upgrades, `acceptance/rollout.mjs` verifies a fresh data directory end to end, the agent API
-key path is verified, and the resume-selection gap it exposed is fixed. Remaining: the crash
-matrix, the affected regressions, a real posting in draft-only mode, phone results, and the
-tool bridge that blocks the real-model tailoring pass.
-See JOB-APPLICATION-PLAN.md for the staged log. Review-loop implementation has not started.
-See IMPLEMENTATION-HANDOFF.md, packages/jobs/PERSONAS.md (what the real personas/tools
-still need) and packages/jobs/DATABASE.md for current code/schema details.
-
-**No stage branches remain.** The whole stack was fast-forwarded onto `master` on
-2026-09-17 and every stage branch was deleted locally and on the remote, because they are
-ancestors of `master`. Commit to `master`; branch per change if another agent is working in
-the same checkout. Runbook: JOBS-OPERATIONS.md.
-
-Connectors stay swappable: implement the interface, register the implementation, change
-the setting. No provider branches in workflow code, and Switchboard and the add-ons
-remain black boxes to each other (no cross-imports). Recipe:
-packages/jobs/README.md.
-
-Ordered. #1 subsumes the model setting, so do it before #3.
+Current execution-service work is tracked in [generic task intake](GENERIC-TASK-INTAKE.md).
 
 ## Low-priority display defects
 
@@ -222,8 +178,7 @@ it by hand does nothing visible until a daemon restart or a save through Setting
   `updatedAt` looks *older* than other hosts' copies, so the next client sync can push
   another machine's version over it. Drift detection compares only that timestamp.
 
-Details and current operator decisions: [JOB-APPLICATION-PLAN.md](./JOB-APPLICATION-PLAN.md).
-Source research: [JOB-SOURCES-RESEARCH.md](./JOB-SOURCES-RESEARCH.md).
+Job-finder planning is maintained in the standalone repository.
 
 ---
 
