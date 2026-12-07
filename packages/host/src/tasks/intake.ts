@@ -5,6 +5,7 @@ import { bearerToken, tokenMatches } from "../auth.js";
 export type TaskRequest = {
   version: 1;
   instructions: string;
+  execution?: { profile?: string; host?: string; workspace?: string };
   context?: Record<string, unknown>;
   deduplication_key?: string;
 };
@@ -18,7 +19,12 @@ export interface TaskRepository {
 function isTask(body: unknown): body is TaskRequest {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
   const fields = body as Record<string, unknown>;
-  return Object.keys(fields).every(key => ["version", "instructions", "context", "deduplication_key"].includes(key))
+  if (fields.execution !== undefined) {
+    if (!fields.execution || typeof fields.execution !== "object" || Array.isArray(fields.execution)) return false;
+    if (!Object.entries(fields.execution).every(([key, value]) => ["host", "workspace", "profile"].includes(key)
+      && typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value))) return false;
+  }
+  return Object.keys(fields).every(key => ["version", "instructions", "context", "deduplication_key", "execution"].includes(key))
     && fields.version === 1
     && typeof fields.instructions === "string" && fields.instructions.trim().length > 0
     && (fields.context === undefined || (fields.context !== null && typeof fields.context === "object" && !Array.isArray(fields.context)))

@@ -1,0 +1,55 @@
+import path from "node:path";
+import type { TaskRequest } from "./intake.js";
+
+export type Destination = { url: string; token: string };
+export type LaunchOption = { host: string; workspace: string; cwd: string; agent: string; args?: string[] };
+export type TaskLaunch = {
+  hosts: Record<string, Destination>;
+  applications: Record<string, { defaultProfile: string; profiles: Record<string, LaunchOption[]> }>;
+};
+function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function name(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value);
+}
+
+export function parseLaunch(raw: unknown, applications: Record<string, string>): TaskLaunch | undefined {
+  if (raw === undefined) return undefined;
+  if (!object(raw) || !object(raw.hosts) || !object(raw.applications)) throw Error("Invalid taskLaunch configuration");
+  const hosts: TaskLaunch["hosts"] = Object.create(null);
+  for (const [id, target] of Object.entries(raw.hosts)) {
+    if (!name(id) || !object(target) || typeof target.url !== "string" || typeof target.token !== "string" || !target.token.trim()
+      || Object.values(applications).includes(target.token)) throw Error("Invalid taskLaunch host " + id);
+    const url = new URL(target.url);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash)
+      throw Error("Expected an HTTP origin for taskLaunch host " + id);
+    hosts[id] = { url: url.origin, token: target.token };
+  }
+  const routes: TaskLaunch["applications"] = Object.create(null);
+  for (const [id, app] of Object.entries(raw.applications)) {
+    if (!Object.hasOwn(applications, id) || !object(app) || !name(app.defaultProfile) || !object(app.profiles)
+      || !Object.hasOwn(app.profiles, app.defaultProfile)) throw Error("Invalid taskLaunch application " + id);
+    const profiles: Record<string, LaunchOption[]> = Object.create(null);
+    for (const [profile, options] of Object.entries(app.profiles)) {
+      if (!name(profile) || !Array.isArray(options) || !options.length) throw Error("Invalid launch profile " + profile);
+      profiles[profile] = options.map((option: unknown) => {
+        if (!object(option) || !name(option.host) || !hosts[option.host] || !name(option.workspace) || !name(option.agent)
+          || typeof option.cwd !== "string" || !path.posix.isAbsolute(option.cwd)
+          || (option.args !== undefined && !(Array.isArray(option.args) && option.args.every(s => typeof s === "string"))))
+          throw Error("Invalid launch option in " + profile);
+        return { host: option.host, workspace: option.workspace, cwd: option.cwd, agent: option.agent, args: option.args as string[] | undefined };
+      });
+    }
+    routes[id] = { defaultProfile: app.defaultProfile, profiles };
+  }
+  return { hosts, applications: routes };
+}
+
+export function optionsFor(config: TaskLaunch, source: string, request: TaskRequest) {
+  const route = config.applications[source];
+  const profile = request.execution?.profile ?? route?.defaultProfile;
+  const options = route && profile && Object.hasOwn(route.profiles, profile) ? route.profiles[profile] : [];
+  return (options ?? []).filter(o => (!request.execution?.host || request.execution.host === o.host)
+    && (!request.execution?.workspace || request.execution.workspace === o.workspace));
+}

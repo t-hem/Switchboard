@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { parseLaunch } from "./tasks/routing.js";
 import { defaultPolicy } from "./tasks/gate.js";
 import type { AgentDef, AgentsConfig, HostConfig, ResolvedAgent } from "./types.js";
 
@@ -118,7 +119,7 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
 
   return {
     config: {
-      taskApplications, taskGate,
+      taskApplications, taskGate, taskLaunch: parseLaunch(raw.taskLaunch, taskApplications),
       sessionBackend: backend,
       tmux: backend === "tmux" ? tmux as HostConfig["tmux"] : undefined,
       port: typeof raw["port"] === "number" ? raw["port"] : DEFAULT_PORT,

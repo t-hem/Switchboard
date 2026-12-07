@@ -52,3 +52,11 @@ T3 backend checkpoint. Application submissions now reserve a host-local slot bef
 T3 operator checkpoint. At the bottom of Settings, choose the task-intake host, toggle “Use JEV for new task PTYs” or open “Inspect incoming requests”. The newest 200 requests show source, time, HTTP status and the decision reason. Open a row for formatted input, Switchboard response and any JEV exchange. Refresh to see an outstanding decision finish. This applies to external application task submissions; manual operator sessions use the existing session API. Verified in Chromium at 390 px against disposable hosts, including toggling JEV, viewing a cooldown and inspecting a missing-credential decision. The JEV response path was exercised with a provider fixture. No production or paid call was made.
 
 T3 durability check. Task acceptance and its initial inspection record commit together. An expired reservation retains its original decision in the inspector. Final verification passed both workspace typechecks/builds, all 107 host tests and the mobile Chromium flow. Fixture cases include provider approval, transport failure and reservation expiry.
+
+### T4 managed launch
+
+Development branch t4-managed-launch uses the sibling Switchboard-t4 worktree. Build and test with Node 22.23.2. Keep fixtures on dedicated ports, config directories, tmux sockets and systemd units.
+
+- [x] Add optional v1 execution preferences (profile, host and workspace IDs) and parse host-owned per-application routes. Each profile lists permitted candidates in cost/preference order. Credentials, cwd, agent and argv come from host.json. Permission fields and raw caller launch options fail validation.
+- [ ] Consume reservations and persist attempt identity before calling the selected host. Reconcile attempts after interruption.
+- [ ] Exercise fallback, ambiguous creation, concurrency and real tmux recovery with disposable services.
