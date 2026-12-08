@@ -37,6 +37,15 @@ const command = (file: string, args: string[], label?: string): string => {
 };
 const errorText = (err: unknown): string => err instanceof Error ? err.message : String(err);
 
+// Read by /bin/sh on the target. Passing this script through systemd-run's
+// command line would allow its environment expansion to consume shell syntax.
+const PROMPT_START = [
+  'file="$0.prompt"',
+  'prompt=$(/bin/cat -- "$file" && printf .) || exit 1',
+  '/bin/rm -- "$file" || exit 1',
+  'exec "$@" -- "${prompt%.}"',
+].join("\n");
+
 /** Linux only. The independently supervised tmux server owns PTYs; we own attachments. */
 export class LinuxTmuxBackend implements SessionBackend {
   readonly name = "tmux";
@@ -168,8 +177,10 @@ export class LinuxTmuxBackend implements SessionBackend {
         "--property=KillMode=control-group", "--property=TimeoutStopSec=3", "--",
         "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
         "TERM=xterm-256color", "/bin/sh", "-c",
-        'while [ ! -e "$1" ]; do sleep 0.05; done; file=$2; shift 2; if [ -n "$file" ]; then prompt=$(/bin/cat -- "$file" && printf .) || exit 1; /bin/rm -- "$file" || exit 1; set -- "$@" -- "${prompt%.}"; fi; exec "$@"',
-        "switchboard-start", gate, initialPrompt === undefined ? "" : promptFile, executable, ...args);
+        initialPrompt === undefined
+          ? 'while [ ! -e "$1" ]; do sleep 0.05; done; shift; exec "$@"'
+          : 'while [ ! -e "$1" ]; do sleep 0.05; done; exec /bin/sh "$@"',
+        "switchboard-start", gate, executable, ...args);
       const pane = this.#panes().find(p => p.target === target);
       if (!pane) throw new Error("Created pane disappeared");
       session.pid = pane.pid; // stable scope launcher; workload descendants live in its named scope
@@ -183,7 +194,11 @@ export class LinuxTmuxBackend implements SessionBackend {
         if (Date.now() >= deadline) throw new Error("Workload scope did not become ready");
       }
       this.#tag(entry);
-      fs.writeFileSync(path.join(this.#gateDir, session.id), "", {flag:"wx",mode:0o600});
+      if (initialPrompt === undefined) fs.writeFileSync(gate, "", {flag:"wx",mode:0o600});
+      else {
+        fs.writeFileSync(gate + ".tmp", PROMPT_START, {flag:"wx",mode:0o600});
+        fs.renameSync(gate + ".tmp", gate);
+      }
       entry.phase = "running";
       this.#persist(entry);
       this.#tag(entry);
@@ -337,6 +352,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     const pane = this.#panes().find(p => p.target === entry.target);
     if (pane && !pane.dead) throw new Error("Pane still alive; registry retained");
     if (pane) this.#tmux("kill-session", "-t", entry.target);
+    fs.rmSync(path.join(this.#gateDir, id + ".tmp"), {force:true});
     fs.rmSync(path.join(this.#gateDir, id + ".prompt"), {force:true});
     this.#registry.remove(id);
     fs.rmSync(path.join(this.#gateDir, id), {force:true});

@@ -89,3 +89,5 @@ T4 verification passed both workspace builds and typechecks, all 109 unit tests,
 
 - [x] Wire the target host’s startup-prompt capability into managed dispatch. Serialize the instructions and caller context as a JSON object. Stage it in a private file beside the target’s tmux start gate, then remove the file and exec the harness with one literal prompt argument. Host typecheck and all 109 existing tests passed.
 - [ ] Verify the full intake-to-process path, payload fidelity, cleanup, unsupported profiles and recovery. Record harness versions and delivery limits.
+
+Transport checkpoint. The first argv witness received an empty prompt when the inline start script went through systemd-run. The target now publishes that fixed script atomically in its private gate directory and executes it from disk. The isolated tmux rehearsal subsequently delivered the entire 60 KB context to all four argv witnesses, removed each staged prompt and reattached to the same Pi fixture after both daemons restarted.
