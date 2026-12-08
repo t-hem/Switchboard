@@ -1,6 +1,6 @@
 # Generic task intake for Switchboard
 
-**Resume here** — T10, end-to-end fixture clients and the job-finder adapter migration. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation.
+**Resume here** — T1–T10 are complete on isolated development branches. T10 verification and the job-finder revision are recorded below. Regular traffic requires a separate deployment decision.
 
 ## Ownership and first contract
 
@@ -32,7 +32,7 @@ Commit each checked step with its verification result here. Keep Resume here cur
 - [x] T7. Add request_approval, request_escalation, request_task, get_task_context and notify_owner in individual checkpoints. Persist approval decisions and paused status. Carry context and parent linkage into gated escalation and child requests. Restrict context fetches to the requesting app's configured integration. Keep Discord webhook credentials server-side. For callbacks use preconfigured destinations, signed event IDs and bounded retries, retaining polling as a recovery path.
 - [x] T8. Add authenticated context delivery to an identified managed session. Persist a delivery ID and report queued, delivered, failed or uncertain. Active messages wait for a safe interaction point. Immediate messages request a turn, with interruption available only when the caller and harness permit it. Test busy, disconnected and resumed sessions. After an ambiguous write expose uncertainty to avoid duplicate turns. Passive inbox retrieval and conversation policy belong to Agent Discord.
 - [x] T9. Extend the machine UI with caller grouping, host selection, task history and linked sessions. Identify temporary task sessions and permanent agents explicitly. Apply the configured preservation policy on completion. Emit registration/disconnect events for actual managed-session transitions and reconcile presence after restart. Test browser detach and host restart with a surviving tmux session.
-- [ ] T10. Run both fixture clients end to end against a disposable host. Verify a duplicate submission creates one execution, the result survives session exit, and approval/escalation cannot bypass limits. Then migrate job-finder's HTTP adapter in its own repo. Save the task ID with the jobs stage, reconcile after restart, and run one draft-only task. Record the destination commit and observed result before enabling regular traffic.
+- [x] T10. Run both fixture clients end to end against a disposable host. Verify a duplicate submission creates one execution, the result survives session exit, and approval/escalation cannot bypass limits. Then migrate job-finder's HTTP adapter in its own repo. Save the task ID with the jobs stage, reconcile after restart, and run one draft-only task. Record the destination commit and observed result before enabling regular traffic.
 
 ## Release decisions
 
@@ -203,7 +203,11 @@ Final isolated verification passed both workspace typechecks and builds, all 119
 ### T10 independent clients and draft verification
 
 - [x] Two application bearers submitted distinct jobs and monitoring payloads to the same disposable intake and tmux worker. Concurrent retries produced one task and one PTY per caller, including when both callers used the same key. Cross-application lookup failed, approval blocked escalation, and after approval the parent still occupied capacity and its escalation was held. Both findings survived PTY teardown. Reproduce with the task-launch acceptance script after building.
-- [ ] Persist and recover job-finder's outbound submission in its own repository.
-- [ ] Run a draft stage through the real client and MCP bridge and record both revisions.
+- [x] Persist and recover job-finder's outbound submission in its own repository.
+- [x] Run a draft stage through the real client and MCP bridge and record both revisions.
 
 Any authenticated caller can recover a lost create acknowledgement with GET /task-receipts/{url-encoded-idempotency-key}. It returns just id and status, scoped to the same application as POST /tasks. A 404 is an observation at lookup time. Only an identical retry with the original key can safely resolve an in-flight POST.
+
+Switchboard's application-scoped receipt endpoint and the two-client rehearsal are on branch `t10-client-verification`. The standalone client, v9 database migration, restart recovery and draft rehearsal are in job-finder `d5815ea` on `t10-switchboard-intake`. Its SWITCHBOARD-INTAKE.md contains the repeatable commands and configuration. No application-specific tool or workflow was added to Switchboard.
+
+The draft rehearsal deliberately dropped job-finder's POST acknowledgement and killed the jobs process. After restart its worker bound the original Switchboard task ID to the stage. Exactly one POST and one managed Pi PTY produced a validated résumé via get_task, select_bullet and finalize_resume, using a scripted local model. The task result remained available after teardown; the jobs database recorded zero employer attempts. Both repositories built and typechecked; Switchboard passed 119 host tests and job-finder passed 135 tests. Regular traffic and production services were left unchanged.
