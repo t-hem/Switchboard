@@ -23,10 +23,11 @@ test("fallback before create, lost acknowledgement and controller restart preser
   let session: { id: string; idempotencyKey: string; status: string } | undefined;
   const call = async (target: {url: string}, route: string, body?: unknown) => {
     if (target.url === "http://alpha") throw Error("offline");
-    if (route === "/health") return { sessionBackend: "tmux", agents: [{name:"pi",available:true}] };
+    if (route === "/health") return { sessionBackend: "tmux", agents: [{name:"pi",available:true,promptHarness:"pi"}] };
     if (body) {
       creates++;
-      const request = body as {idempotencyKey: string; extraArgs: string[]};
+      const request = body as {idempotencyKey: string; extraArgs: string[]; initialPrompt: string};
+      assert.deepEqual(JSON.parse(request.initialPrompt), { instructions:"demo", context:{} });
       assert.deepEqual(request.extraArgs, ["--model","cheap"]);
       session = {id:"surviving-pty",status:"running",idempotencyKey:request.idempotencyKey};
       throw Error("reply lost");
@@ -73,7 +74,7 @@ test("a direct host cannot service a managed PTY and requests cannot supply perm
   const task = store.accept("app",{version:1,instructions:"fixture"});
   await store.dispatcher(config,async (_target,route) => {
     assert.equal(route,"/health");
-    return {sessionBackend:"direct",agents:[{name:"pi",available:true}]};
+    return {sessionBackend:"direct",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
   }).tick();
   assert.equal(store.lookup("app",task.id)?.status,"held");
   assert.equal(store.lookup("app",task.id)?.attempts.length,0);

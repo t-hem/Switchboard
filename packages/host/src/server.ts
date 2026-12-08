@@ -1,5 +1,6 @@
 import path from "node:path";
 import { configDir } from "./config.js";
+import { promptHarness } from "./tasks/prompt.js";
 import { registerTaskIntake } from "./tasks/intake.js";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
@@ -61,6 +62,7 @@ type ClaimBody = { clientId?: unknown; clientLabel?: unknown };
 
 type CreateSessionBody = {
   requiredBackend?: unknown;
+  initialPrompt?: unknown;
   agent?: unknown;
   cwd?: unknown;
   cols?: unknown;
@@ -150,7 +152,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     hostLabel: deps.hostConfig.hostLabel,
     platform: process.platform,
     version: deps.version,
-    agents: deps.registry.list(),
+    agents: deps.registry.list().map(agent => {
+      const def = deps.registry.resolved(agent.name);
+      const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
+      return harness ? { ...agent, promptHarness: harness } : agent;
+    }),
     sessionCount: deps.sessions.count,
     sessionBackend: deps.hostConfig.sessionBackend ?? "direct",
   }));
@@ -394,7 +400,18 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         void reply.code(200);
         return existing;
       }
+      if (body.initialPrompt !== undefined) {
+        const def = deps.registry.resolved(agent);
+        const extra = asStringArray(body.extraArgs);
+        if (deps.hostConfig.sessionBackend !== "tmux" || !def || (body.extraArgs !== undefined && !extra)
+          || !promptHarness(def.cmd, [...def.args, ...(extra ?? [])]))
+          throw new SessionError("Unsupported interactive prompt configuration", 400);
+        if (typeof body.initialPrompt !== "string" || !body.initialPrompt.length || body.initialPrompt.includes("\0")
+          || Buffer.byteLength(body.initialPrompt) > 96 * 1024)
+          throw new SessionError("Invalid initial prompt", 400);
+      }
       const session = deps.sessions.create({
+        initialPrompt: asString(body.initialPrompt),
         agent,
         cwd,
         cols: asNumber(body.cols),

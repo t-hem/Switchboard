@@ -146,7 +146,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     } catch (err) { console.log(`[tmux] recovery pending: ${errorText(err)}`); }
   }
 
-  create({ session, executable, args, env }: SpawnRequest): SessionHandle {
+  create({ session, executable, args, env, initialPrompt }: SpawnRequest): SessionHandle {
     this.#owner();
     session.backend = "tmux";
     const target = `sw-${this.#config.ownerId}-${session.id}`;
@@ -156,6 +156,11 @@ export class LinuxTmuxBackend implements SessionBackend {
     try {
       // Start the final pane once, held at a file gate until its scope identity is
       // durable. No temporary holder/replacement is needed.
+      // Keep task content outside the tmux protocol message. The gated child
+      // reads the local file once, then execs the harness with one literal argv.
+      const gate = path.join(this.#gateDir, session.id);
+      const promptFile = gate + ".prompt";
+      if (initialPrompt !== undefined) fs.writeFileSync(promptFile, initialPrompt, {flag:"wx",mode:0o600});
       this.#tmux("new-session", "-d", "-s", target, "-x", String(session.cols), "-y", String(session.rows),
         "-c", session.cwd,
         "/usr/bin/systemd-run", "--user", "--scope", "--quiet", `--unit=${entry.scope}`,
@@ -163,8 +168,8 @@ export class LinuxTmuxBackend implements SessionBackend {
         "--property=KillMode=control-group", "--property=TimeoutStopSec=3", "--",
         "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
         "TERM=xterm-256color", "/bin/sh", "-c",
-        'while [ ! -e "$1" ]; do sleep 0.05; done; shift; exec "$@"',
-        "switchboard-start", path.join(this.#gateDir, session.id), executable, ...args);
+        'while [ ! -e "$1" ]; do sleep 0.05; done; file=$2; shift 2; if [ -n "$file" ]; then prompt=$(/bin/cat -- "$file" && printf .) || exit 1; /bin/rm -- "$file" || exit 1; set -- "$@" -- "${prompt%.}"; fi; exec "$@"',
+        "switchboard-start", gate, initialPrompt === undefined ? "" : promptFile, executable, ...args);
       const pane = this.#panes().find(p => p.target === target);
       if (!pane) throw new Error("Created pane disappeared");
       session.pid = pane.pid; // stable scope launcher; workload descendants live in its named scope
@@ -332,6 +337,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     const pane = this.#panes().find(p => p.target === entry.target);
     if (pane && !pane.dead) throw new Error("Pane still alive; registry retained");
     if (pane) this.#tmux("kill-session", "-t", entry.target);
+    fs.rmSync(path.join(this.#gateDir, id + ".prompt"), {force:true});
     this.#registry.remove(id);
     fs.rmSync(path.join(this.#gateDir, id), {force:true});
     this.#handles.get(id)?.disconnect();

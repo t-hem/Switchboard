@@ -4,6 +4,7 @@ import type { TerminalSnapshot } from "../platform/tmux-display.js";
 export type SpawnRequest = {
   session: Session;
   executable: string;
+  initialPrompt?: string;
   args: string[];
   env: Record<string, string>;
 };

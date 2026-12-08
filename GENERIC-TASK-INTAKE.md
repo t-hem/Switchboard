@@ -84,3 +84,8 @@ Example intake-host configuration fragment. The application ID must also exist i
 ~~~
 
 T4 verification passed both workspace builds and typechecks, all 109 unit tests, and the disposable Linux acceptance run. To repeat after building, run `node packages/host/acceptance/task-launch.mjs` from the worktree root. Unit fixtures covered a lost create acknowledgement and unavailable or disallowed hosts. In the real test, both the controller and target were killed and restarted. A retried task retained one attempt, session ID and PID. The test waited for terminal output after WebSocket reattachment, sent a quit key, and verified exit code 23 and task status awaiting_result. The fixture used its own tmux owner, ports and data directories.
+
+### T5 initial prompt delivery
+
+- [x] Wire the target host’s startup-prompt capability into managed dispatch. Serialize the instructions and caller context as a JSON object. Stage it in a private file beside the target’s tmux start gate, then remove the file and exec the harness with one literal prompt argument. Host typecheck and all 109 existing tests passed.
+- [ ] Verify the full intake-to-process path, payload fidelity, cleanup, unsupported profiles and recovery. Record harness versions and delivery limits.

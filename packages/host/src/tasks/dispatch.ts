@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { SessionError } from "../sessions.js";
 import type { TaskRequest } from "./intake.js";
+import { initialPrompt, promptHarness } from "./prompt.js";
 import { optionsFor, type Destination, type LaunchOption, type TaskLaunch } from "./routing.js";
 
 type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string};
@@ -12,9 +13,10 @@ function sessionInfo(value: unknown): value is SessionInfo {
   return record(value) && typeof value.id === "string" && typeof value.idempotencyKey === "string"
     && (value.status === "running" || value.status === "exited");
 }
-function canLaunch(health: unknown, agent: string) {
+function canLaunch(health: unknown, option: LaunchOption) {
   return record(health) && health.sessionBackend === "tmux" && Array.isArray(health.agents)
-    && health.agents.some(a => record(a) && a.name === agent && a.available === true);
+    && health.agents.some(a => record(a) && a.name === option.agent && a.available === true
+      && typeof a.promptHarness === "string" && promptHarness(a.promptHarness, option.args ?? []) === a.promptHarness);
 }
 
 async function hostRequest(target: Destination, route: string, body?: unknown) {
@@ -134,14 +136,15 @@ export class TaskDispatcher {
     for (const row of ready) {
       if (this.stopped) return;
       const task = String(row.id);
-      const options = optionsFor(this.config, String(row.source), JSON.parse(String(row.request)) as TaskRequest);
+      const request = JSON.parse(String(row.request)) as TaskRequest;
+      const options = optionsFor(this.config, String(row.source), request);
       let reason = "No permitted launch profile matches this request";
       for (const option of options) {
         const target = this.config.hosts[option.host]!;
         try {
           const health = await this.call(target, "/health");
-          if (!canLaunch(health, option.agent)) {
-            reason = "No configured tmux host has an available agent for this profile"; continue;
+          if (!canLaunch(health, option)) {
+            reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
           }
         } catch { reason = "Configured launch host unavailable"; continue; }
         if (this.stopped) return;
@@ -152,7 +155,7 @@ export class TaskDispatcher {
         }
         try {
           const session = await this.call(target, "/sessions", { agent: option.agent, cwd: option.cwd,
-            requiredBackend: "tmux", extraArgs: option.args ?? [], label: String(row.source) + " · " + task, idempotencyKey: key });
+            requiredBackend: "tmux", initialPrompt: initialPrompt(request), extraArgs: option.args ?? [], label: String(row.source) + " · " + task, idempotencyKey: key });
           this.observe(task, key, session);
         } catch (error) {
           if (error instanceof SessionError) {

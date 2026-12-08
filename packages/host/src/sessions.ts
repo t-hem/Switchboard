@@ -29,6 +29,7 @@ export type CreateOptions = {
   cols?: number;
   rows?: number;
   extraArgs?: string[];
+  initialPrompt?: string;
   label?: string;
   idempotencyKey?: string;
 };
@@ -200,7 +201,7 @@ export class SessionManager {
     let child: SessionHandle;
     try {
       child = this.backend.create({
-        session, executable, args: [...resolvedAgent.args, ...(opts.extraArgs ?? [])],
+        session, executable, initialPrompt: opts.initialPrompt, args: [...resolvedAgent.args, ...(opts.extraArgs ?? [])],
         env: this.registry.env as Record<string, string>,
       });
     } catch (err) {
