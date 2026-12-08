@@ -48,6 +48,8 @@ export class TaskStore {
     if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
       this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
     this.mcp = new ResultMcp(this.db, (source,request,link)=>this.accept(source,request,true,link));
+    if(!this.db.prepare("PRAGMA table_info(task_stops)").all().some(c=>c.name==="last_sent"))
+      this.db.exec("ALTER TABLE task_stops ADD COLUMN last_sent INTEGER NOT NULL DEFAULT 0");
     this.gate = new LaunchGate(this.db, key, policy, send);
     this.deliveries=new Deliveries(this.db);
     this.operator=new TaskOperator(this.db);

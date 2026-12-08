@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   const { config, created } = loadHostConfig();
   const registry = AgentRegistry.load(config);
   const ledger = SessionLedger.loadAndReconcile();
-  const presence=config.agentDiscordPresence && new ManagedPresence(path.join(configDir(),"presence.sqlite"),config.agentDiscordPresence,config.hostLabel);
+  const presence=config.sessionBackend==="tmux" ? new ManagedPresence(path.join(configDir(),"presence.sqlite"),config.agentDiscordPresence,config.hostLabel):undefined;
   const sessions = new SessionManager(config, registry, ledger, undefined, presence && (session=>presence.observe(session)));
   const claims = new ClaimRegistry();
 
@@ -27,6 +27,7 @@ async function main(): Promise<void> {
     sessions,
     ledger,
     claims,
+    presence,
     version: pkg.version,
   });
 

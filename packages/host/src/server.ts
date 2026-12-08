@@ -56,6 +56,7 @@ export type ServerDeps = {
   sessions: SessionManager;
   ledger: SessionLedger;
   claims: ClaimRegistry;
+  presence?:import("./tasks/presence.js").ManagedPresence;
   version: string;
 };
 
@@ -427,6 +428,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         gate.detail(Number(req.params.id)) ?? reply.code(404).send({ error: "unknown request" }));
     }
 
+    api.get<{Params:{attempt:string}}>("/managed-exits/:attempt",async(req,reply)=>deps.presence?.exit(req.params.attempt)??reply.code(404).send({error:"No confirmed exit"}));
     api.get("/sessions", async (): Promise<Session[]> => deps.sessions.list());
 
     api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply) => {
@@ -484,7 +486,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         || typeof managed.taskId!=="string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(managed.taskId)
         || (managed.kind!=="permanent" && managed.kind!=="temporary"))) throw new SessionError("Invalid managed session identity",400);
       const session = deps.sessions.create({
-        managed:managed as Session["managed"],
+        managed:managed===undefined?undefined:{source:managed.source as string,taskId:managed.taskId as string,kind:managed.kind as "temporary"|"permanent"},
         taskMcp:body.taskMcp as Binding|undefined,
         initialPrompt: asString(body.initialPrompt),
         agent,

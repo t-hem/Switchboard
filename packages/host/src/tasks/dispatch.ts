@@ -132,18 +132,19 @@ export class TaskDispatcher {
         const sessions = await inventories.get(host)!;
         if (!Array.isArray(sessions)) throw Error("Invalid session inventory");
         const match = sessions.find(s => sessionInfo(s) && s.idempotencyKey === key);
-        const stop=this.db.prepare("SELECT acknowledged FROM task_stops WHERE task=?").get(task);
-        if (stop && match && !stop.acknowledged) {
+        const stop=this.db.prepare("SELECT acknowledged,last_sent FROM task_stops WHERE task=?").get(task);
+        if (stop && match && Number(stop.last_sent)<Date.now()-10000) {
+          this.db.prepare("UPDATE task_stops SET acknowledged=0,last_sent=? WHERE task=?").run(Date.now(),task);
           await this.call(target,"/sessions/"+encodeURIComponent(match.id),undefined,"DELETE");
-          this.db.prepare("UPDATE task_stops SET acknowledged=1 WHERE task=?").run(task);
         }
         if (!match && stop && (stop.acknowledged || attempt.session_id)) {
           this.db.prepare("UPDATE task_stops SET acknowledged=1 WHERE task=?").run(task);
           this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
           continue;
         }
-        if (!match) throw Error("Attempt missing from inventory");
-        this.observe(task, key, match);
+        const observed=match??await this.call(target,"/managed-exits/"+encodeURIComponent(key));
+        if(!match && (!sessionInfo(observed)||observed.status!=="exited"))throw Error("Attempt missing from inventory");
+        this.observe(task, key, observed);
       } catch { this.uncertain(task); }
     }
     this.expire();
