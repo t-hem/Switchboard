@@ -18,6 +18,7 @@ export interface TaskRepository {
   accept(source: string, request: TaskRequest): { id: string; created: boolean };
   gate?: LaunchGate;
   deliveries?: Deliveries;
+  receipt?(source:string,key:string):unknown;
   lookup(source: string, id: string): unknown;
 }
 
@@ -74,6 +75,8 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       req.newTask = created;
       return reply.code(202).send({ id });
     });
+    if(store.receipt) api.get<{Params:{key:string}}>("/task-receipts/:key",async(req,reply)=>
+      store.receipt!(req.taskSource,req.params.key)??reply.code(404).send({error:"Unknown submission"}));
     api.get<{ Params: { id: string } }>("/tasks/:id", async (req, reply) => {
       const task = store.lookup(req.taskSource, req.params.id);
       return task ?? reply.code(404).send({ error: "unknown task" });

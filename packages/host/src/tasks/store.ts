@@ -90,6 +90,10 @@ export class TaskStore {
     }
   }
 
+  receipt(source:string,key:string){
+    return this.db.prepare("SELECT id,status FROM tasks WHERE source=? AND retry_key=?").get(source,key);
+  }
+
   lookup(source: string, id: string) {
     this.gate.expireReservations();
     const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND source=?").get(id, source);

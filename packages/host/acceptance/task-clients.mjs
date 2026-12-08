@@ -12,6 +12,8 @@ export async function verifyClients({ api, until, intakePort, targetPort, dir, a
     const create = () => api(intakePort, "/tasks", token, submit);
     const [first, retry] = await Promise.all([create(), create()]);
     assert.equal(first.id, retry.id);
+    assert.equal((await api(intakePort,"/task-receipts/same-key",token)).id,first.id);
+    await assert.rejects(api(intakePort,"/task-receipts/same-key",admin),/401/);
     const lookup = () => api(intakePort, "/tasks/" + first.id, token);
     const running = await until(async () => { const t = await lookup(); return t.status === "running" && t; }, source+" launch");
     assert.equal(running.attempts.length, 1);

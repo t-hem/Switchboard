@@ -205,3 +205,5 @@ Final isolated verification passed both workspace typechecks and builds, all 119
 - [x] Two application bearers submitted distinct jobs and monitoring payloads to the same disposable intake and tmux worker. Concurrent retries produced one task and one PTY per caller, including when both callers used the same key. Cross-application lookup failed, approval blocked escalation, and after approval the parent still occupied capacity and its escalation was held. Both findings survived PTY teardown. Reproduce with the task-launch acceptance script after building.
 - [ ] Persist and recover job-finder's outbound submission in its own repository.
 - [ ] Run a draft stage through the real client and MCP bridge and record both revisions.
+
+Any authenticated caller can recover a lost create acknowledgement with GET /task-receipts/{url-encoded-idempotency-key}. It returns just id and status, scoped to the same application as POST /tasks. A 404 is an observation at lookup time. Only an identical retry with the original key can safely resolve an in-flight POST.
