@@ -1,4 +1,4 @@
-import {contextTool,readContext} from "./integrations.js";
+import {contextTool,readContext,notifyTool,OwnerNotifications} from "./integrations.js";
 import { Approvals, approvalTool, escalationTool, childTool, relatedRequest, type Relation } from "./workflow.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -109,8 +109,10 @@ export class ResultMcp {
     this.clients.delete(key);
     return entry?.connection.then((c) => c.close()).catch(() => {});
   }
+  private notifications:OwnerNotifications;
   readonly approvals: Approvals;
   constructor(private db: DatabaseSync, private acceptRelated:(source:string,request:TaskRequest,link:Relation)=>{id:string;created:boolean}) {
+    this.notifications = new OwnerNotifications(db);
     this.approvals = new Approvals(db);
     db.exec(`CREATE TABLE IF NOT EXISTS attempt_tokens(attempt TEXT PRIMARY KEY,hash TEXT UNIQUE NOT NULL);
       CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY, acknowledged INTEGER NOT NULL DEFAULT 0);`);
@@ -241,7 +243,12 @@ export class ResultMcp {
               return error(-32603, "Upstream MCP request failed or tool unavailable");
             }
           }
-          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool, escalationTool, childTool, ...(integrations?.context?[contextTool]:[])] });
+          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool, escalationTool, childTool, ...(integrations?.ownerWebhook?[notifyTool]:[]), ...(integrations?.context?[contextTool]:[])] });
+          if(params.name==="notify_owner" && integrations?.ownerWebhook && row.status!=="completed"){
+            try {const value=await this.notifications.send(integrations.ownerWebhook,String(row.attempt),params.arguments);
+              return answer({content:[{type:"text",text:value.state}],structuredContent:value,isError:value.state!=="sent"});
+            } catch {return error(-32602,"Invalid notification or key conflict");}
+          }
           if(params.name==="get_task_context" && integrations?.context && row.status!=="completed"){
             try { const context=await readContext(integrations.context,String(row.id),String(row.attempt),params.arguments);
               return answer({content:[{type:"text",text:JSON.stringify(context)}],structuredContent:{context}});
