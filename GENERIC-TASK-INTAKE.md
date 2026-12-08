@@ -152,3 +152,7 @@ T6 transport checkpoint. POST /tasks and the application-authenticated POST /ses
 | Vibe | Private VIBE_HOME with model and streamable HTTP MCP configuration. The requested model must resolve in the worker's Vibe configuration. | Configuration checked against the installed schema. Managed startup and recovery used a harness fixture. |
 
 To repeat the checks after building, run `npm test`, `node packages/host/acceptance/task-launch.mjs` and `node packages/host/acceptance/pi-mcp.mjs`. Set `PI_BIN` to the installed Pi executable if the shell launcher depends on the user's home directory. The Pi test uses a temporary home and a disposable local model. Live provider credentials and a real job-finder stage are unnecessary for these checks.
+
+### T7 shared tools and callbacks
+
+- [x] Approval. Call request_approval with a question and poll by repeating that question. The task enters paused and refuses other managed tool calls. The operator lists pending requests with host-admin GET /task-approvals and submits {"decision":"approved"} or {"decision":"denied"} to PUT /task-approvals/{id}. Either decision returns control to the agent with the recorded answer. This pauses managed tools; the harness still owns its terminal and native operations. Application lookup includes the decision history.

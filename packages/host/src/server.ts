@@ -384,6 +384,16 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       }
     });
 
+    if (taskStore) {
+      const approvals = taskStore.mcp.approvals;
+      api.get("/task-approvals", async () => approvals.list());
+      api.put<{Params:{id:string},Body:{decision?:unknown}}>("/task-approvals/:id", async (req,reply) => {
+        const decision=req.body?.decision;
+        if(decision!=="approved" && decision!=="denied") return reply.code(400).send({error:"Expected approved or denied"});
+        if(!approvals.decide(req.params.id,decision)) return reply.code(409).send({error:"Approval unavailable or already decided differently"});
+        return {id:req.params.id,decision};
+      });
+    }
     const gate = taskStore?.gate;
     api.get("/task-gate", async () => ({ configured: !!gate, enabled: gate?.enabled() ?? false }));
     if (gate) {

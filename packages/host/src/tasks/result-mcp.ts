@@ -1,3 +1,4 @@
+import { Approvals, approvalTool } from "./workflow.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance } from "fastify";
@@ -107,7 +108,9 @@ export class ResultMcp {
     this.clients.delete(key);
     return entry?.connection.then((c) => c.close()).catch(() => {});
   }
+  readonly approvals: Approvals;
   constructor(private db: DatabaseSync) {
+    this.approvals = new Approvals(db);
     db.exec(`CREATE TABLE IF NOT EXISTS attempt_tokens(attempt TEXT PRIMARY KEY,hash TEXT UNIQUE NOT NULL);
       CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY, acknowledged INTEGER NOT NULL DEFAULT 0);`);
   }
@@ -116,12 +119,12 @@ export class ResultMcp {
     try {
       const current = this.db
         .prepare(
-          `SELECT t.result,a.id AS latest FROM tasks t JOIN task_attempts a ON t.id=a.task_id
+          `SELECT t.status,t.result,a.id AS latest FROM tasks t JOIN task_attempts a ON t.id=a.task_id
         WHERE t.id=? ORDER BY a.rowid DESC LIMIT 1`,
         )
         .get(task);
       if (
-        current?.latest !== attempt ||
+        current?.latest !== attempt || current.status === "paused" ||
         (current.result !== null && !isDeepStrictEqual(JSON.parse(String(current.result)), result))
       ) {
         this.db.exec("ROLLBACK");
@@ -164,7 +167,7 @@ export class ResultMcp {
           .get(digest(token));
       if (
         !row ||
-        !["launching", "running", "reconciling", "awaiting_result", "completed"].includes(String(row.status))
+        !["launching", "running", "reconciling", "awaiting_result", "paused", "completed"].includes(String(row.status))
       )
         return reply.code(401).send({ error: "Invalid attempt credential" });
       const body = req.body;
@@ -183,6 +186,7 @@ export class ResultMcp {
       const external = launch?.mcpServers?.find((s) => s.name === name);
       if (name !== "switchboard" && (!external || row.status === "completed"))
         return error(-32602, "Server unavailable");
+      if (row.status === "paused" && body.method === "tools/call" && (name !== "switchboard" || params.name !== "request_approval")) return error(-32602,"Task paused for approval");
       switch (body.method) {
         case "initialize":
           return answer({
@@ -235,7 +239,13 @@ export class ResultMcp {
               return error(-32603, "Upstream MCP request failed or tool unavailable");
             }
           }
-          if (body.method === "tools/list") return answer({ tools: [resultTool] });
+          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool] });
+          if (params.name === "request_approval") {
+            try {
+              const value=this.approvals.request(String(row.id),String(row.attempt),params.arguments);
+              return answer({content:[{type:"text", text:JSON.stringify(value)}],structuredContent:value});
+            } catch(e) {return error(-32602,(e as Error).message);}
+          }
           if (params.name !== "report_result") return error(-32602, "Unknown tool");
           break;
         default:

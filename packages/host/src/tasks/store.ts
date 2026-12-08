@@ -82,6 +82,7 @@ export class TaskStore {
     return {
       id, source, request: redactHeaders(JSON.parse(String(row.request))), status: row.status, createdAt: row.created_at,
       result: row.result === null ? null : JSON.parse(String(row.result)),
+      approvals: this.mcp.approvals.list(id),
       events: this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
       attempts: this.db.prepare("SELECT id,host,session_id FROM task_attempts WHERE task_id=? ORDER BY rowid").all(id),
     };
@@ -93,6 +94,7 @@ export class TaskStore {
       if (!this.db.prepare("SELECT 1 FROM tasks WHERE source=? AND id=?").get(source,task)) {
         this.db.exec("ROLLBACK"); return false;
       }
+      this.db.prepare("UPDATE task_approvals SET decision='cancelled',decided=? WHERE task=? AND decision IS NULL").run(Date.now(),task);
       this.db.prepare("INSERT OR IGNORE INTO task_stops(task) VALUES(?)").run(task);
       this.db.prepare("UPDATE tasks SET status='cancelled' WHERE id=? AND status<>'completed'").run(task);
       this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=? AND expires<>-1").run(task);
