@@ -1,3 +1,4 @@
+import {ManagedPresence} from "./tasks/presence.js";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -16,7 +17,8 @@ async function main(): Promise<void> {
   const { config, created } = loadHostConfig();
   const registry = AgentRegistry.load(config);
   const ledger = SessionLedger.loadAndReconcile();
-  const sessions = new SessionManager(config, registry, ledger);
+  const presence=config.agentDiscordPresence && new ManagedPresence(path.join(configDir(),"presence.sqlite"),config.agentDiscordPresence,config.hostLabel);
+  const sessions = new SessionManager(config, registry, ledger, undefined, presence && (session=>presence.observe(session)));
   const claims = new ClaimRegistry();
 
   const app = await buildServer({
@@ -28,6 +30,7 @@ async function main(): Promise<void> {
     version: pkg.version,
   });
 
+  if(presence){ app.addHook("onListen",async()=>presence.start());app.addHook("onClose",async()=>presence.close()); }
   await app.listen({ port: config.port, host: "0.0.0.0" });
 
   // Typing-stall diagnostics: one stdout line whenever the main thread is

@@ -65,6 +65,7 @@ export type AgentsConfig = {
 };
 
 export type HostConfig = {
+  agentDiscordPresence?: {url:string;token:string};
   taskLaunch?: import("./tasks/routing.js").TaskLaunch;
   taskGate?: import("./tasks/gate.js").GatePolicy;
   taskApplications?: Record<string, string>;

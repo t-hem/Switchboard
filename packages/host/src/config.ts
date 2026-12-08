@@ -1,3 +1,4 @@
+import {parsePresence} from "./tasks/presence.js";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -119,6 +120,7 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
 
   return {
     config: {
+      agentDiscordPresence:parsePresence(raw.agentDiscordPresence),
       taskApplications, taskGate, taskLaunch: parseLaunch(raw.taskLaunch, taskApplications),
       sessionBackend: backend,
       tmux: backend === "tmux" ? tmux as HostConfig["tmux"] : undefined,
