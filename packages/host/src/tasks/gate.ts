@@ -72,6 +72,7 @@ export class LaunchGate {
   private finish(id: number, task: string, allowed: boolean, reason: string, response: unknown) {
     this.db.exec("SAVEPOINT finish_gate");
     try {
+      if (this.db.prepare("SELECT status FROM tasks WHERE id=?").get(task)?.status === "cancelled") { this.db.exec("RELEASE finish_gate"); return; }
       if (!allowed) this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
       this.db.prepare("UPDATE tasks SET status=? WHERE id=?").run(allowed ? "ready" : "held", task);
       this.db.prepare("UPDATE intake_history SET reason=?, jev_response=? WHERE id=?").run(reason, JSON.stringify(response), id);

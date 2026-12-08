@@ -23,7 +23,7 @@ test("fallback before create, lost acknowledgement and controller restart preser
   let session: { id: string; idempotencyKey: string; status: string } | undefined;
   const call = async (target: {url: string}, route: string, body?: unknown) => {
     if (target.url === "http://alpha") throw Error("offline");
-    if (route === "/health") return { sessionBackend: "tmux", agents: [{name:"pi",available:true,promptHarness:"pi"}] };
+    if (route === "/health") return { taskMcpVersion:1, sessionBackend: "tmux", agents: [{name:"pi",available:true,promptHarness:"pi"}] };
     if (body) {
       creates++;
       const request = body as {idempotencyKey: string; extraArgs: string[]; initialPrompt: string};

@@ -1,3 +1,5 @@
+import { configureMcp } from "../tasks/harness-mcp.js";
+import { promptHarness } from "../tasks/prompt.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -43,6 +45,7 @@ const PROMPT_START = [
   'file="$0.prompt"',
   'prompt=$(/bin/cat -- "$file" && printf .) || exit 1',
   '/bin/rm -- "$file" || exit 1',
+  'if [ -f "$0.mcp/token" ]; then SWITCHBOARD_MCP_TOKEN=$(/bin/cat -- "$0.mcp/token") || exit 1; export SWITCHBOARD_MCP_TOKEN; fi',
   'exec "$@" -- "${prompt%.}"',
 ].join("\n");
 
@@ -155,7 +158,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     } catch (err) { console.log(`[tmux] recovery pending: ${errorText(err)}`); }
   }
 
-  create({ session, executable, args, env, initialPrompt }: SpawnRequest): SessionHandle {
+  create({ session, executable, args, env, initialPrompt, taskMcp }: SpawnRequest): SessionHandle {
     this.#owner();
     session.backend = "tmux";
     const target = `sw-${this.#config.ownerId}-${session.id}`;
@@ -169,6 +172,11 @@ export class LinuxTmuxBackend implements SessionBackend {
       // reads the local file once, then execs the harness with one literal argv.
       const gate = path.join(this.#gateDir, session.id);
       const promptFile = gate + ".prompt";
+      if (taskMcp) {
+        const harness=promptHarness(executable,args);
+        if(!harness)throw Error("Unsupported MCP harness");
+        ({args,env}=configureMcp(gate+".mcp",harness,taskMcp,args,env));
+      }
       if (initialPrompt !== undefined) fs.writeFileSync(promptFile, initialPrompt, {flag:"wx",mode:0o600});
       this.#tmux("new-session", "-d", "-s", target, "-x", String(session.cols), "-y", String(session.rows),
         "-c", session.cwd,
@@ -354,6 +362,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     if (pane) this.#tmux("kill-session", "-t", entry.target);
     fs.rmSync(path.join(this.#gateDir, id + ".tmp"), {force:true});
     fs.rmSync(path.join(this.#gateDir, id + ".prompt"), {force:true});
+    fs.rmSync(path.join(this.#gateDir,id+".mcp"),{recursive:true,force:true});
     this.#registry.remove(id);
     fs.rmSync(path.join(this.#gateDir, id), {force:true});
     this.#handles.get(id)?.disconnect();

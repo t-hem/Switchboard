@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import { parseLaunchRequest, object, toolName } from "./tasks/launch-request.js";
+import type { Binding } from "./tasks/result-mcp.js";
 import path from "node:path";
 import { configDir } from "./config.js";
 import { promptHarness } from "./tasks/prompt.js";
@@ -63,6 +66,8 @@ type ClaimBody = { clientId?: unknown; clientLabel?: unknown };
 type CreateSessionBody = {
   requiredBackend?: unknown;
   initialPrompt?: unknown;
+  taskMcp?: unknown;
+  managedRoot?: unknown;
   agent?: unknown;
   cwd?: unknown;
   cols?: unknown;
@@ -136,6 +141,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { TaskStore } = await import("./tasks/store.js");
     const store = new TaskStore(path.join(configDir(), "tasks.sqlite"), process.env.OPENROUTER_API_KEY, deps.hostConfig.taskGate);
     taskStore = store;
+    store.mcp.register(app);
+    if(deps.hostConfig.taskLaunch && !deps.hostConfig.taskLaunch.mcpBaseUrl)
+      deps.hostConfig.taskLaunch.mcpBaseUrl="http://127.0.0.1:"+deps.hostConfig.port;
     const dispatcher = deps.hostConfig.taskLaunch && store.dispatcher(deps.hostConfig.taskLaunch);
     if (dispatcher) {
       app.addHook("onListen", async () => dispatcher.start());
@@ -157,6 +165,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
       return harness ? { ...agent, promptHarness: harness } : agent;
     }),
+    taskMcpVersion:1,
     sessionCount: deps.sessions.count,
     sessionBackend: deps.hostConfig.sessionBackend ?? "direct",
   }));
@@ -363,6 +372,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   // --- authenticated --------------------------------------------------------
   await app.register(async (api) => {
     api.addHook("onRequest", async (req, reply) => {
+      const sessionRoute=req.routeOptions.url;
+      if(taskStore && ((req.method==="POST" && sessionRoute==="/sessions") || (req.method==="DELETE" && sessionRoute==="/sessions/:id"))) {
+        const caller=Object.entries(applications ?? {}).find(([,secret])=>tokenMatches(secret,bearerToken(req.headers.authorization)));
+        if(caller){ req.taskSource=caller[0]; return; }
+      }
       if (!tokenMatches(deps.hostConfig.token, bearerToken(req.headers.authorization))) {
         return reply.code(401).send({ error: "unauthorized" });
       }
@@ -383,7 +397,16 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
     api.get("/sessions", async (): Promise<Session[]> => deps.sessions.list());
 
-    api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply): Promise<Session> => {
+    api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply) => {
+      if(req.taskSource && taskStore) {
+        const request=parseLaunchRequest(req.body);
+        if(!request){taskStore.gate.record(req.taskSource,null,req.body,400,{error:"Invalid launch request"},"Invalid launch request");return reply.code(400).send({error:"Invalid launch request"});}
+        try {
+          const accepted=taskStore.accept(req.taskSource,request);
+          if(!accepted.created)taskStore.gate.record(req.taskSource,accepted.id,req.body,202,{id:accepted.id},"Duplicate request; existing task reused");
+          return reply.code(202).send({id:accepted.id});
+        } catch(e){if(object(e)&&e.statusCode===409)taskStore.gate.record(req.taskSource,null,req.body,409,{error:"Conflict"},"Idempotency conflict");throw e;}
+      }
       const body = req.body ?? {};
       if (body.requiredBackend !== undefined && body.requiredBackend !== (deps.hostConfig.sessionBackend ?? "direct"))
         throw new SessionError("Required session backend is unavailable", 409);
@@ -410,7 +433,21 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           || Buffer.byteLength(body.initialPrompt) > 96 * 1024)
           throw new SessionError("Invalid initial prompt", 400);
       }
+      if(body.taskMcp!==undefined) {
+        const binding=body.taskMcp;
+        if(!body.initialPrompt || !object(binding) || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
+          || !Array.isArray(binding.servers) || !binding.servers.every(s=>object(s)&&toolName(s.name)&&typeof s.url==="string"&&/^https?:\/\//.test(s.url))
+          || (binding.tools!==undefined && !(Array.isArray(binding.tools)&&binding.tools.every(toolName)))
+          || (binding.model!==undefined && (typeof binding.model!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,255}$/.test(binding.model))))
+          throw new SessionError("Invalid managed MCP binding",400);
+        if(typeof body.managedRoot!=="string")throw new SessionError("Missing managed workspace",400);
+        let relative;
+        try { relative=path.relative(fs.realpathSync(body.managedRoot),fs.realpathSync(cwd)); }
+        catch {throw new SessionError("Managed workspace unavailable",400);}
+        if(relative===".."||relative.startsWith(".."+path.sep)||path.isAbsolute(relative))throw new SessionError("Workspace outside configured root",403);
+      }
       const session = deps.sessions.create({
+        taskMcp:body.taskMcp as Binding|undefined,
         initialPrompt: asString(body.initialPrompt),
         agent,
         cwd,
@@ -433,6 +470,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     api.delete<{ Params: IdParams }>("/sessions/:id", async (req, reply) => {
       // Throws synchronously for an unknown id (404). Otherwise answer straight away
       // and let SIGTERM -> SIGKILL play out in the background.
+      if(req.taskSource && taskStore) {
+        if(!taskStore.stop(req.taskSource,req.params.id)) return reply.code(404).send({error:"unknown task"});
+        return reply.code(204).send();
+      }
       const terminated = deps.sessions.kill(req.params.id);
       terminated.catch((err: unknown) => console.error(`[session ${req.params.id}]`, err));
       return reply.code(204).send();

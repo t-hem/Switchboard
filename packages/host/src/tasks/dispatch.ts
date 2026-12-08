@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { digest, type Binding } from "./result-mcp.js";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { SessionError } from "../sessions.js";
 import type { TaskRequest } from "./intake.js";
@@ -19,9 +20,9 @@ function canLaunch(health: unknown, option: LaunchOption) {
       && typeof a.promptHarness === "string" && promptHarness(a.promptHarness, option.args ?? []) === a.promptHarness);
 }
 
-async function hostRequest(target: Destination, route: string, body?: unknown) {
+async function hostRequest(target: Destination, route: string, body?: unknown, method?: string) {
   const response = await fetch(target.url + route, {
-    method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + target.token, "Content-Type": "application/json" },
+    method: method ?? (body ? "POST" : "GET"), headers: { Authorization: "Bearer " + target.token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000), redirect: "error",
   });
   if (!response.ok) {
@@ -32,7 +33,7 @@ async function hostRequest(target: Destination, route: string, body?: unknown) {
     }
     throw Error(message);
   }
-  return response.json();
+  return response.status===204 ? null : response.json();
 }
 
 // All writers claim under SQLite's write lock. The intent survives any crash between
@@ -90,7 +91,9 @@ export class TaskDispatcher {
       // or unreachable session cannot release it without positive exit evidence.
       this.db.prepare("UPDATE launch_slots SET expires=-1 WHERE task=?").run(task);
       this.event(task, "Launching " + option.agent + " on " + option.host);
-      return key;
+      const token=randomBytes(32).toString("base64url");
+      this.db.prepare("INSERT INTO attempt_tokens VALUES(?,?)").run(key,digest(token));
+      return {key,token};
     });
   }
 
@@ -101,8 +104,8 @@ export class TaskDispatcher {
       if (!attempt || (attempt.session_id && attempt.session_id !== session.id)) throw Error("Session identity changed");
       if (!attempt.session_id) this.db.prepare("UPDATE task_attempts SET session_id=? WHERE id=?").run(session.id, key);
       const status = session.recovery ? "reconciling" : session.status === "running" ? "running" : "awaiting_result";
-      if (!this.db.prepare("UPDATE tasks SET status=? WHERE id=? AND status IN ('launching','running','reconciling') AND status<>?").run(status, task, status).changes) return;
       if (status === "awaiting_result") this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
+      if (!this.db.prepare("UPDATE tasks SET status=? WHERE id=? AND status IN ('launching','running','reconciling') AND status<>?").run(status, task, status).changes) return;
       this.event(task, status === "awaiting_result" ? "Session exited; awaiting explicit result" : "Session " + status);
     });
   }
@@ -116,7 +119,7 @@ export class TaskDispatcher {
 
   private async run() {
     const attempts = this.db.prepare(`SELECT a.* FROM task_attempts a JOIN tasks t ON t.id=a.task_id
-      WHERE t.status IN ('launching','reconciling','running') AND a.plan IS NOT NULL`).all();
+      JOIN launch_slots slot ON slot.task=t.id WHERE slot.expires=-1 AND a.plan IS NOT NULL`).all();
     const inventories = new Map<string, Promise<unknown>>();
     for (const attempt of attempts) {
       if (this.stopped) return;
@@ -127,6 +130,15 @@ export class TaskDispatcher {
         if (!inventories.has(host)) inventories.set(host, this.call(target, "/sessions"));
         const sessions = await inventories.get(host)!;
         const match = Array.isArray(sessions) && sessions.find(s => sessionInfo(s) && s.idempotencyKey === key);
+        const stop=this.db.prepare("SELECT acknowledged FROM task_stops WHERE task=?").get(task);
+        if (stop && match && !stop.acknowledged) {
+          await this.call(target,"/sessions/"+encodeURIComponent(match.id),undefined,"DELETE");
+          this.db.prepare("UPDATE task_stops SET acknowledged=1 WHERE task=?").run(task);
+        }
+        if (!match && stop?.acknowledged) {
+          this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
+          continue;
+        }
         if (!match) throw Error("Attempt missing from inventory");
         this.observe(task, key, match);
       } catch { this.uncertain(task); }
@@ -137,25 +149,30 @@ export class TaskDispatcher {
       if (this.stopped) return;
       const task = String(row.id);
       const request = JSON.parse(String(row.request)) as TaskRequest;
+      const launch=request.launch;
       const options = optionsFor(this.config, String(row.source), request);
       let reason = "No permitted launch profile matches this request";
       for (const option of options) {
         const target = this.config.hosts[option.host]!;
         try {
           const health = await this.call(target, "/health");
-          if (!canLaunch(health, option)) {
+          if (!canLaunch(health, option) || !record(health) || health.taskMcpVersion!==1 || !Array.isArray(health.agents)
+            || (launch && !health.agents.some(a=>a.name===option.agent && a.promptHarness===launch.harness))) {
             reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
           }
         } catch { reason = "Configured launch host unavailable"; continue; }
         if (this.stopped) return;
-        const key = this.claim(task, option, target.url);
-        if (!key) {
+        const claim = this.claim(task, option, target.url);
+        if (!claim) {
           this.expire();
           break;
         }
+        const {key,token}=claim;
+        const origin=this.config.mcpBaseUrl!;
+        const binding:Binding={token,model:launch?.model,tools:launch?.tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
         try {
-          const session = await this.call(target, "/sessions", { agent: option.agent, cwd: option.cwd,
-            requiredBackend: "tmux", initialPrompt: initialPrompt(request), extraArgs: option.args ?? [], label: String(row.source) + " · " + task, idempotencyKey: key });
+          const session = await this.call(target, "/sessions", { agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
+            requiredBackend: "tmux", initialPrompt: launch ? request.instructions : initialPrompt(request), extraArgs: option.args ?? [], label: launch?.label ?? String(row.source) + " · " + task, idempotencyKey: key });
           this.observe(task, key, session);
         } catch (error) {
           if (error instanceof SessionError) {

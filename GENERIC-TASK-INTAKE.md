@@ -110,5 +110,7 @@ Final T5 verification passed both workspace typechecks and builds, all 112 host 
 ### T6 intake and explicit results
 
 - [x] Normalize the external launch envelope at authenticated task intake, retain v1 compatibility, and redact request headers in operator history and task lookup. A missing cwd selects the configured profile workspace. Requested stage directories must belong to that workspace. Configure exact upstream URLs in the application's mcpUrls array.
-- [ ] Bind the report tool to a durable attempt, expose scoped upstream tools, and wire the session creation and stop paths used by job-finder.
+- [x] Bind the report tool to a durable attempt, expose scoped upstream tools, and wire the session creation and stop paths used by job-finder.
 - [ ] Verify adapters, results, retries, credential isolation and recovery.
+
+T6 transport checkpoint. POST /tasks and the application-authenticated POST /sessions adapter accept the flat launch envelope. DELETE /sessions/{returned-id} requests a scoped stop. Each attempt gets a unique bearer credential for the intake host’s /task-mcp endpoints. Only its digest is retained by intake. Operator-approved upstream endpoints run behind a tool-filtering relay. The target generates private per-session harness configuration. Typechecks, builds, the existing host suite and the isolated four-harness tmux startup/recovery rehearsal passed. MCP behavior checks follow.

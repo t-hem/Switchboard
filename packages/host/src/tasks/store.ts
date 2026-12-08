@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { ResultMcp } from "./result-mcp.js";
 import { redactHeaders } from "./launch-request.js";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -10,9 +12,14 @@ import type { TaskRequest } from "./intake.js";
 export class TaskStore {
   private readonly db: DatabaseSync;
 
+  readonly mcp: ResultMcp;
   readonly gate: LaunchGate;
 
   constructor(file: string, key?: string, policy?: GatePolicy, send?: typeof fetch) {
+    if (file !== ":memory:") {
+      fs.closeSync(fs.openSync(file,"a",0o600));
+      fs.chmodSync(file,0o600);
+    }
     this.db = new DatabaseSync(file);
     this.db.exec(`
       PRAGMA busy_timeout=5000;
@@ -31,6 +38,7 @@ export class TaskStore {
     `);
     if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
       this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
+    this.mcp = new ResultMcp(this.db);
     this.gate = new LaunchGate(this.db, key, policy, send);
   }
 
@@ -77,6 +85,19 @@ export class TaskStore {
       events: this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
       attempts: this.db.prepare("SELECT id,host,session_id FROM task_attempts WHERE task_id=? ORDER BY rowid").all(id),
     };
+  }
+
+  stop(source:string, task:string) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!this.db.prepare("SELECT 1 FROM tasks WHERE source=? AND id=?").get(source,task)) {
+        this.db.exec("ROLLBACK"); return false;
+      }
+      this.db.prepare("INSERT OR IGNORE INTO task_stops(task) VALUES(?)").run(task);
+      this.db.prepare("UPDATE tasks SET status='cancelled' WHERE id=? AND status<>'completed'").run(task);
+      this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=? AND expires<>-1").run(task);
+      this.db.exec("COMMIT");return true;
+    } catch(e){this.db.exec("ROLLBACK");throw e;}
   }
 
   dispatcher(config: TaskLaunch, call?: ConstructorParameters<typeof TaskDispatcher>[3]) {

@@ -73,9 +73,8 @@ try {
     const records = fs.readFileSync(file,"utf8").trimEnd().split("\n");
     assert.equal(records.length,1);
     const argv = JSON.parse(records[0]);
-    assert.equal(argv.length,2);
-    assert.equal(argv[0],"--");
-    assert.ok(argv[1] === JSON.stringify({instructions,context}), name+" received the exact prompt");
+    assert.equal(argv.at(-2),"--");
+    assert.ok(argv.at(-1) === JSON.stringify({instructions,context}), name+" received the exact prompt");
     assert.ok(!fs.existsSync(path.join(dir,"executed")));
   }
   for (const name of names.filter(n=>n!=="pi")) {
