@@ -61,6 +61,7 @@ const relatedProperties = {
   key: {type:"string",minLength:1,maxLength:128},
   profile: {type:"string",pattern:"^[a-zA-Z0-9_-]{1,64}$"}
 };
+export const childTool = tool("request_task","Submit related work through the originating application's normal intake. Repeat a stable key to retrieve the same child.",relatedProperties,["instructions","context","key"]);
 export const escalationTool = tool("request_escalation","Submit a follow-up investigation to a configured stronger profile through normal intake. Use a stable key for retries.",relatedProperties,["instructions","context","key","profile"]);
 export function relatedRequest(parent: import("./intake.js").TaskRequest, link:Relation, args:unknown, profiles:Record<string,unknown>) {
   if(!object(args) || !validText(args.instructions,16384) || !validText(args.key,128) || !object(args.context)

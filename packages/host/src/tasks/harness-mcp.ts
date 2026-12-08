@@ -41,7 +41,7 @@ export function configureMcp(
         "--no-extensions",
         "--no-builtin-tools",
         "--tools",
-        ["report_result", "request_approval", "request_escalation", ...binding.tools].join(","),
+        ["report_result", "request_approval", "request_escalation", "request_task", ...binding.tools].join(","),
       );
     flags.push("--extension", fileURLToPath(new URL("./pi-extension.js", import.meta.url)));
   } else if (harness === "claude") {

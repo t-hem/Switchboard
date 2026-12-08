@@ -1,4 +1,4 @@
-import { Approvals, approvalTool, escalationTool, relatedRequest, type Relation } from "./workflow.js";
+import { Approvals, approvalTool, escalationTool, childTool, relatedRequest, type Relation } from "./workflow.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance } from "fastify";
@@ -239,11 +239,11 @@ export class ResultMcp {
               return error(-32603, "Upstream MCP request failed or tool unavailable");
             }
           }
-          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool, escalationTool] });
-          if (params.name === "request_escalation") {
+          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool, escalationTool, childTool] });
+          if (params.name === "request_escalation" || params.name === "request_task") {
             if(row.status==="completed") return error(-32602,"Task already completed");
             try {
-              const link:Relation={parent:String(row.id),attempt:String(row.attempt),kind:"escalation"};
+              const link:Relation={parent:String(row.id),attempt:String(row.attempt),kind:params.name==="request_task"?"child":"escalation"};
               const source=String(row.source);
               const parent=JSON.parse(String(row.request)) as TaskRequest;
               const request=relatedRequest(parent,link,params.arguments,config?.applications[source]?.profiles??{});
