@@ -6,6 +6,7 @@ import type { HostState, SessionRef } from "../types.ts";
 import { StatusDot, activityOf, relativeTime } from "./StatusDot.tsx";
 
 export function SessionList({
+  byApplication,
   states,
   merged,
   now,
@@ -14,6 +15,7 @@ export function SessionList({
   onNewSession,
   onChanged,
 }: {
+  byApplication:boolean;
   states: HostState[];
   merged: SessionRef[];
   now: number;
@@ -42,18 +44,24 @@ export function SessionList({
     setArming((prev) => (prev === id ? null : prev));
   }, []);
 
+  const groups:{title:string|null;host?:HostState;rows:SessionRef[]}[]=byApplication
+    ? [...new Set(merged.map(r=>r.session.managed?.source??null))].map(title=>({title,rows:merged.filter(r=>(r.session.managed?.source??null)===title)}))
+    : states.map(host=>({title:host.entry.label,host,rows:merged.filter(r=>r.hostId===host.entry.id)}));
   return (
     <div className="flex flex-col">
-      {states.map((state) => {
-        const rows = merged.filter((r) => r.hostId === state.entry.id);
-        const reachable = state.status === "ok";
+      {byApplication && !groups.length && <p className="px-4 py-3 text-sm text-neutral-500">No sessions.</p>}
+      {groups.map(({title,host,rows}) => {
         return (
-          <section key={state.entry.id}>
-            <HostHeader state={state} now={now} onNewSession={() => onNewSession(state.entry.id)} />
-            {state.status === "ok" && rows.length === 0 && (
+          <section key={host?.entry.id??title??""}>
+            {host?<HostHeader state={host} now={now} onNewSession={() => onNewSession(host.entry.id)} />:
+              <h2 className="border-y border-neutral-800 px-4 py-2 text-xs font-semibold">{title??"Unassigned sessions"}</h2>}
+            {host?.status === "ok" && rows.length === 0 && (
               <p className="px-4 py-3 text-sm text-neutral-600">No sessions.</p>
             )}
-            {rows.map(({ session }) => {
+            {rows.map(({ session,hostId }) => {
+              const state=host??states.find(s=>s.entry.id===hostId);
+              if(!state)return null;
+              const reachable=state.status==="ok";
               const isLocked = locked.has(session.id);
               const armed = arming === session.id;
               const act = () => {
@@ -62,7 +70,7 @@ export function SessionList({
               };
               return (
                 <button
-                  key={session.id}
+                  key={hostId+":"+session.id}
                   onClick={() => onSelect(state.entry.id, session.id)}
                   className={`flex w-full items-center gap-3 border-l-2 px-4 py-2.5 text-left transition-colors ${
                     selectedId === session.id
@@ -105,6 +113,9 @@ export function SessionList({
                     {session.title !== undefined && (
                       <span className="block truncate text-xs text-neutral-600">{session.label}</span>
                     )}
+                    {(byApplication || session.managed) && <span className="block truncate text-xs text-neutral-400">
+                      {[byApplication?state.entry.label:session.managed?.source,session.managed?.kind==="permanent"?"Permanent agent":session.managed?"Temporary task":null].filter(Boolean).join(" · ")}
+                    </span>}
                     {session.recovery && <span className="block text-xs text-amber-400">{session.recovery}</span>}
                   </span>
                   {reachable && (

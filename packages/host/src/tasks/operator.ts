@@ -24,6 +24,11 @@ export class TaskOperator {
       FROM tasks WHERE rowid<? AND (? IS NULL OR source=?) ORDER BY rowid DESC LIMIT 51`)
       .all(before,source??null,source??null);
   }
+  origins(keys:string[]){
+    return this.db.prepare(`SELECT a.id AS attempt,a.session_id AS sessionId,t.id AS taskId,t.source,
+      coalesce(json_extract(a.plan,'$.kind'),'temporary') AS kind FROM task_attempts a JOIN tasks t ON t.id=a.task_id
+      WHERE a.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(keys));
+  }
   detail(id:string){
     const task=this.db.prepare("SELECT id,source,status,created_at AS createdAt,result FROM tasks WHERE id=?").get(id);
     if(!task)return null;

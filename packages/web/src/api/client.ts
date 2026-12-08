@@ -70,7 +70,16 @@ export type GateRow = {
 };
 export type GateDetail = GateRow & { request: unknown; reply: unknown; jev_request: unknown; jev_response: unknown };
 
+export type TaskRoute={source:string;hosts:string[];selectedHost:string|null};
+export type TaskRow={cursor:number;id:string;source:string;status:string;createdAt:number;title:string};
+export type TaskDetail={id:string;source:string;status:string;createdAt:number;result:unknown;events:{at:number;kind:string}[];attempts:{id:string;host:string;sessionId:string|null;kind:string;onCompletion:string}[]};
+export type Origin=NonNullable<Session["managed"]>&{attempt:string;sessionId:string};
 export const api = {
+  origins:(entry:HostEntry,keys:string[])=>request<Origin[]>(entry,"/operator/session-origins",{method:"POST",body:JSON.stringify({keys})}),
+  taskRoutes:(entry:HostEntry)=>request<TaskRoute[]>(entry,"/operator/task-routes"),
+  chooseTaskHost:(entry:HostEntry,source:string,host:string|null)=>request<void>(entry,"/operator/task-routes/"+encodeURIComponent(source),{method:"PUT",body:JSON.stringify({host})}),
+  taskPage:(entry:HostEntry,source:string,before:number)=>request<{tasks:TaskRow[];next:number|null}>(entry,"/operator/tasks?"+new URLSearchParams({...source && {source},...before && {before:String(before)}})),
+  taskDetail:(entry:HostEntry,id:string)=>request<TaskDetail>(entry,"/operator/tasks/"+encodeURIComponent(id)),
   gate: (entry: HostEntry) => request<GateSettings>(entry, "/task-gate"),
   setGate: (entry: HostEntry, enabled: boolean) => request<GateSettings>(entry, "/task-gate", {
     method: "PUT", body: JSON.stringify({ enabled }),

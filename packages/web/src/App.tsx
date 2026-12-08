@@ -1,3 +1,5 @@
+import {TaskHistory} from "./components/TaskHistory.tsx";
+import {useSessionOrigins} from "./state/useSessionOrigins.ts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { HostSetup } from "./components/HostSetup.tsx";
@@ -38,6 +40,8 @@ export function App() {
   const [evicted, setEvicted] = useState<{ hostId: string; reason: string } | null>(null);
   const [takeBackNonce, setTakeBackNonce] = useState(0);
   const { states, merged, refresh } = useFleet(hosts);
+  const rows=useSessionOrigins(hosts,states,merged);
+  const [view,setView]=useState<"Hosts"|"Applications"|"Tasks">("Hosts");
   const now = useNow();
 
   // `at` is when the selection was made. A session is only treated as gone once its
@@ -200,16 +204,21 @@ export function App() {
               ☰
             </button>
           </header>
+          <nav aria-label="Session views" className="flex gap-1 px-3 pb-2">
+            {(["Hosts","Applications","Tasks"] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}
+              className={`rounded px-2 py-1 text-xs ${view===v?"bg-neutral-800 text-neutral-100":"text-neutral-400 hover:bg-neutral-900"}`}>{v}</button>)}
+          </nav>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <SessionList
+            {view==="Tasks"?<TaskHistory hosts={orderedStates} merged={rows} onSelect={select}/>:<SessionList
+              byApplication={view==="Applications"}
               states={orderedStates}
-              merged={merged}
+              merged={rows}
               now={now}
               selectedId={selected?.sessionId ?? null}
               onSelect={select}
               onNewSession={(hostId) => setNewSessionFor(hostId)}
               onChanged={refresh}
-            />
+            />}
           </div>
         </aside>
 

@@ -388,6 +388,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
     if (taskStore) {
       const op=taskStore.operator, config=deps.hostConfig.taskLaunch;
+      api.post<{Body:{keys?:unknown}}>("/operator/session-origins",async(req,reply)=>{
+        const keys=req.body?.keys;
+        if(!Array.isArray(keys)||keys.length>256||!keys.every(k=>typeof k==="string"&&k.length<=200))return reply.code(400).send({error:"Invalid attempt keys"});
+        return op.origins(keys);
+      });
       api.get("/operator/task-routes",async()=>op.routes(config));
       api.put<{Params:{source:string};Body:{host?:unknown}}>("/operator/task-routes/:source",async(req,reply)=>{
         if(!op.select(config,req.params.source,req.body?.host))return reply.code(400).send({error:"Unknown application or unpermitted host"});
