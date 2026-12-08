@@ -95,3 +95,24 @@ test("a tmux host without the prompt capability holds a task before any create",
     assert.equal(result?.attempts.length,0);
   } finally { store.close(); }
 });
+
+test("operator worker choice persists and explicit task hosts retain precedence", async()=>{
+  const dir=mkdtempSync(path.join(os.tmpdir(),"sw-host-choice-")),file=path.join(dir,"tasks.sqlite");
+  let store=new TaskStore(file);
+  try{
+    assert.equal(store.operator.select(config,"app","b"),true);
+    assert.equal(store.operator.select(config,"app","missing"),false);
+    store.close();store=new TaskStore(file,undefined,{...defaultPolicy,concurrency:2,cooldownMs:0});
+    assert.equal(store.operator.routes(config)[0]?.selectedHost,"b");
+    const implicit=store.accept("app",{version:1,instructions:"first"});
+    const explicit=store.accept("app",{version:1,instructions:"second",execution:{host:"a"}});
+    await store.dispatcher(config,async(target,route,data)=>{
+      if(route==="/health")return {taskMcpVersion:1,sessionBackend:"tmux",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
+      return {id:target.url,idempotencyKey:(data as {idempotencyKey:string}).idempotencyKey,status:"running"};
+    }).tick();
+    assert.equal(store.operator.detail(implicit.id)?.attempts[0]?.host,"b");
+    assert.equal(store.operator.detail(explicit.id)?.attempts[0]?.host,"a");
+    assert.equal(store.operator.select(config,"app",null),true);
+    assert.equal(store.operator.routes(config)[0]?.selectedHost,null);
+  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
+});

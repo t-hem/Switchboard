@@ -1,0 +1,64 @@
+// Called from the isolated task-launch rehearsal with two disposable daemons.
+export async function verifyTaskViews({ intake, worker, token, taskId, setHost }) {
+  const { default: puppeteer } = await import(process.env.PUPPETEER_MODULE ?? "puppeteer");
+  const { preview } = await import("vite");
+  const site = await preview({
+    root: "packages/web",
+    preview: { host: "127.0.0.1", port: 0 },
+    logLevel: "silent",
+  });
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      headless: true,
+      executablePath: process.env.CHROME_BIN,
+      args: ["--no-sandbox"],
+    });
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 844, isMobile: true });
+    await page.evaluateOnNewDocument(
+      (hosts) => {
+        localStorage.setItem("switchboard.hosts", JSON.stringify(hosts));
+        localStorage.setItem("switchboard.clientId", "t4-fixture");
+      },
+      [
+        ["Intake", intake],
+        ["Worker", worker],
+      ].map(([label, baseUrl]) => ({ id: label, label, baseUrl, token })),
+    );
+    await page.goto("http://127.0.0.1:" + site.httpServer.address().port);
+    const click = async (text, exact = true) => {
+      const element = await page.waitForFunction(
+        (t, exact) =>
+          [...document.querySelectorAll("button")].find(
+            (b) => b.offsetWidth && (exact ? b.innerText === t : b.innerText.includes(t)),
+          ),
+        {},
+        text,
+        exact,
+      );
+      await element.asElement().click();
+    };
+    await click("Applications");
+    await page.waitForFunction(() => document.body.innerText.includes("Worker · Permanent agent"));
+    await click("Tasks");
+    await page.waitForFunction(
+      () =>
+        document.body.innerText.includes("All applications") &&
+        [...document.querySelectorAll("option")].some((o) => o.value === "fixture"),
+    );
+    await page.select("select", "fixture");
+    await page.waitForFunction(() => document.querySelectorAll("select").length === 2);
+    await page.select("label:nth-of-type(2) select", "target");
+    await page.waitForFunction(() => document.querySelectorAll("select")[1]?.value === "target");
+    await setHost();
+    await click("fixture · running", false);
+    await page.waitForFunction((id) => document.body.innerText.includes(id), {}, taskId);
+    await click("Open session");
+    await page.waitForSelector(".xterm-screen", { visible: true });
+    await page.close();
+  } finally {
+    await browser?.close();
+    await new Promise((resolve) => site.httpServer.close(resolve));
+  }
+}

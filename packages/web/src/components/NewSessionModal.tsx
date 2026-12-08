@@ -16,7 +16,7 @@ export function NewSessionModal({
 }) {
   const usable = hosts.filter((h) => h.status === "ok");
   const [hostId, setHostId] = useState(initialHostId ?? usable[0]?.entry.id ?? "");
-  const host = usable.find((h) => h.entry.id === hostId) ?? usable[0];
+  const host = hostId ? usable.find((h) => h.entry.id === hostId) : usable[0];
 
   const [agent, setAgent] = useState("");
   const [cwd, setCwd] = useState("");
@@ -30,6 +30,7 @@ export function NewSessionModal({
   const missing = agents.filter((a) => !a.available);
 
   useEffect(() => {
+    setCwd("");
     if (!host) return;
     setAgent(available[0]?.name ?? "");
     setWorkspaces(null);
@@ -80,9 +81,10 @@ export function NewSessionModal({
           <p className="mt-3 text-sm text-neutral-400">No reachable host to start a session on.</p>
         ) : (
           <div className="mt-3 space-y-3">
-            {usable.length > 1 && (
+            {(usable.length > 1 || !host) && (
               <Field label="Host">
-                <select className={INPUT} value={hostId} onChange={(e) => setHostId(e.target.value)}>
+                <select className={INPUT} value={host?.entry.id??""} onChange={(e) => setHostId(e.target.value)}>
+                  {!host && <option value="">Select a reachable host</option>}
                   {usable.map((h) => (
                     <option key={h.entry.id} value={h.entry.id}>
                       {h.entry.label}
