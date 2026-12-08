@@ -4,6 +4,7 @@ export type SessionStatus = "running" | "exited";
 
 export type Session = {
   id: string;
+  managed?: { source:string; taskId:string; kind:"temporary"|"permanent" };
   agent: string;
   cwd: string;
   label: string;

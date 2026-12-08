@@ -24,6 +24,7 @@ export type Subscriber = {
 };
 
 export type CreateOptions = {
+  managed?:Session["managed"];
   agent: string;
   cwd: string;
   cols?: number;
@@ -186,6 +187,7 @@ export class SessionManager {
     const id = nanoid();
     const session: Session = {
       id,
+      ...(opts.managed && {managed:opts.managed}),
       agent: opts.agent,
       cwd,
       label: opts.label?.trim() || `${path.basename(cwd)} · ${opts.agent}`,

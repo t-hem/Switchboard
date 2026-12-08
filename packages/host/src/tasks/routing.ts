@@ -4,7 +4,7 @@ import { object as isObject, toolName } from "./launch-request.js";
 import type { TaskRequest } from "./intake.js";
 
 export type Destination = { url: string; token: string };
-export type LaunchOption = { host: string; workspace: string; cwd: string; agent: string; args?: string[] };
+export type LaunchOption = { host: string; workspace: string; cwd: string; agent: string; kind?:"temporary"|"permanent"; onCompletion?:"preserve"|"close"; args?: string[] };
 export type TaskLaunch = {
   mcpBaseUrl?: string;
   hosts: Record<string, Destination>;
@@ -39,9 +39,12 @@ export function parseLaunch(raw: unknown, applications: Record<string, string>):
       profiles[profile] = options.map((option: unknown) => {
         if (!object(option) || !name(option.host) || !hosts[option.host] || !name(option.workspace) || !name(option.agent)
           || typeof option.cwd !== "string" || !path.posix.isAbsolute(option.cwd)
+          || (option.kind!==undefined && option.kind!=="temporary" && option.kind!=="permanent")
+          || (option.onCompletion!==undefined && option.onCompletion!=="preserve" && option.onCompletion!=="close")
+          || (option.kind==="permanent" && option.onCompletion==="close")
           || (option.args !== undefined && !(Array.isArray(option.args) && option.args.every(s => typeof s === "string"))))
           throw Error("Invalid launch option in " + profile);
-        return { host: option.host, workspace: option.workspace, cwd: option.cwd, agent: option.agent, args: option.args as string[] | undefined };
+        return { ...(option.kind==="permanent"?{kind:"permanent" as const}:{}), ...(option.onCompletion==="close"?{onCompletion:"close" as const}:{}), host: option.host, workspace: option.workspace, cwd: option.cwd, agent: option.agent, args: option.args as string[] | undefined };
       });
     }
     if (app.mcpUrls !== undefined && !(Array.isArray(app.mcpUrls) && app.mcpUrls.every(v => typeof v === "string")))

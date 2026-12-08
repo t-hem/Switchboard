@@ -178,7 +178,7 @@ export class TaskDispatcher {
         const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
         const binding:Binding={token,delivery,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
         try {
-          const session = await this.call(target, "/sessions", { agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
+          const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
             requiredBackend: "tmux", initialPrompt: launch ? request.instructions : initialPrompt(request), extraArgs: option.args ?? [], label: launch?.label ?? String(row.source) + " · " + task, idempotencyKey: key });
           this.observe(task, key, session);
         } catch (error) {

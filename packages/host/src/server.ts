@@ -67,6 +67,7 @@ type CreateSessionBody = {
   requiredBackend?: unknown;
   initialPrompt?: unknown;
   taskMcp?: unknown;
+  managed?:unknown;
   managedRoot?: unknown;
   agent?: unknown;
   cwd?: unknown;
@@ -459,7 +460,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         catch {throw new SessionError("Managed workspace unavailable",400);}
         if(relative===".."||relative.startsWith(".."+path.sep)||path.isAbsolute(relative))throw new SessionError("Workspace outside configured root",403);
       }
+      const managed=body.managed;
+      if(managed!==undefined && (!body.taskMcp || !idempotencyKey || !object(managed)
+        || typeof managed.source!=="string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(managed.source)
+        || typeof managed.taskId!=="string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(managed.taskId)
+        || (managed.kind!=="permanent" && managed.kind!=="temporary"))) throw new SessionError("Invalid managed session identity",400);
       const session = deps.sessions.create({
+        managed:managed as Session["managed"],
         taskMcp:body.taskMcp as Binding|undefined,
         initialPrompt: asString(body.initialPrompt),
         agent,

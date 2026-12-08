@@ -185,3 +185,7 @@ Live context delivery currently supports Pi. Codex, Claude Code, Vibe and pre-T8
 - [x] Verify recovery and harness semantics. The host tests cover application isolation, delegated senders, permission to steer, retry-key conflicts, readiness changing during claim, operator input, repeated acknowledgements, missing acknowledgements, database reopen, session exit and approval wake-up. In the isolated acceptance run a real Pi in managed tmux waited through a busy turn, survived restarts of the intake and worker daemons, then delivered the original multiline update exactly once to a local model. Use the installed Pi CLI entry point as PI_BIN when running both acceptance scripts to exercise live Pi.
 
 The final isolated verification passed both workspace typechecks and builds, all 117 host tests, and both acceptance scripts with the installed Pi and local model. The live Switchboard service was left running.
+
+### T9 operator UI and managed presence
+
+- [x] Persist the application, task ID and agent lifetime on new managed worker sessions. Each launch option can specify kind (temporary or permanent) and onCompletion (preserve or close). Defaults are temporary and preserve. Permanent agents always preserve their PTY. For temporary sessions configured to close, the explicit result and the stop request commit together. Recovery uses the existing scoped teardown path.

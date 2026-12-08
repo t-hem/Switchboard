@@ -149,7 +149,7 @@ export class ResultMcp {
     try {
       const current = this.db
         .prepare(
-          `SELECT t.status,t.result,a.id AS latest FROM tasks t JOIN task_attempts a ON t.id=a.task_id
+          `SELECT t.status,t.result,a.plan,a.id AS latest FROM tasks t JOIN task_attempts a ON t.id=a.task_id
         WHERE t.id=? ORDER BY a.rowid DESC LIMIT 1`,
         )
         .get(task);
@@ -165,6 +165,8 @@ export class ResultMcp {
         this.db
           .prepare("UPDATE tasks SET result=?,status='completed' WHERE id=?")
           .run(JSON.stringify(result), task);
+        if(JSON.parse(String(current.plan??"null"))?.onCompletion==="close")
+          this.db.prepare("INSERT OR IGNORE INTO task_stops(task) VALUES(?)").run(task);
         this.db.prepare("INSERT INTO task_events VALUES(?,?,'Result reported')").run(task, Date.now());
       }
       this.db.exec("COMMIT");
