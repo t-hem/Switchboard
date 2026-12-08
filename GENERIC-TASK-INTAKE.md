@@ -1,6 +1,6 @@
 # Generic task intake for Switchboard
 
-**Resume here** — T5, deliver the initial instructions and context to the selected harness. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation. The current host exposes POST /sessions.
+**Resume here** — T6, bind explicit result reporting to the managed attempt. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation. The current host exposes POST /sessions.
 
 ## Ownership and first contract
 
@@ -27,7 +27,7 @@ Commit each checked step with its verification result here. Keep Resume here cur
 - [x] T2. Add a durable task store with task ID, caller identity, request, status, attempt/session links, events and result. Record acceptance before dispatch. Scope deduplication keys to the caller, return the existing task for identical retries and report a conflict for incompatible reuse. Test concurrent requests, process restart, and two callers using the same key.
 - [x] T3. Gate every launch, including child tasks and escalation. Atomically reserve capacity, check relevant existing work, enforce configured concurrency, deadlines and cooldowns. Put the proposed JEV decision immediately before provisioning and record its reason. If a required gate is unavailable, leave the task pending with a visible reason. Set operational thresholds with the owner before enabling automated dispatch. Advertise token limits only for profiles where consumption can be measured and bounded.
 - [x] T4. Resolve requested host, profile and workspace against server-owned allowlists. Use configured low-cost defaults and permitted fallback profiles. Persist a stable attempt key before invoking POST /sessions. Reconcile ambiguous create outcomes against the selected host before retry or fallback. Test crashes around creation, host unavailability and persistent tmux reattachment. Reject requested permission restrictions that the chosen runtime cannot enforce.
-- [ ] T5. Add initial prompt delivery per supported harness. Serialize instructions and structured context, use literal argv or a private prompt file when supported, and use a harness-confirmed ready point for interactive input. Test multiline text, quotes, control characters, Unicode and large context. Record a capability matrix for Codex, Claude Code, Vibe and Pi. Expose unsupported combinations before launch.
+- [x] T5. Add initial prompt delivery per supported harness. Serialize instructions and structured context, use literal argv or a private prompt file when supported, and use a harness-confirmed ready point for interactive input. Test multiline text, quotes, control characters, Unicode and large context. Record a capability matrix for Codex, Claude Code, Vibe and Pi. Expose unsupported combinations before launch.
 - [ ] T6. Add a session-scoped MCP report_result tool. Authenticate the attempt server-side. Atomically persist findings and artifact references, returning the same acknowledgement on repeat delivery. Keep results after the PTY closes. Record a session exit without a result as an unresolved attempt. Test stale attempts, terminal exit, repeat reports and cross-caller access.
 - [ ] T7. Add request_approval, request_escalation, request_task, get_task_context and notify_owner in individual checkpoints. Persist approval decisions and paused status. Carry context and parent linkage into gated escalation and child requests. Restrict context fetches to the requesting app's configured integration. Keep Discord webhook credentials server-side. For callbacks use preconfigured destinations, signed event IDs and bounded retries, retaining polling as a recovery path.
 - [ ] T8. Add authenticated context delivery to an identified managed session. Persist a delivery ID and report queued, delivered, failed or uncertain. Active messages wait for a safe interaction point. Immediate messages request a turn, with interruption available only when the caller and harness permit it. Test busy, disconnected and resumed sessions. After an ambiguous write expose uncertainty to avoid duplicate turns. Passive inbox retrieval and conversation policy belong to Agent Discord.
@@ -88,6 +88,21 @@ T4 verification passed both workspace builds and typechecks, all 109 unit tests,
 ### T5 initial prompt delivery
 
 - [x] Wire the target host’s startup-prompt capability into managed dispatch. Serialize the instructions and caller context as a JSON object. Stage it in a private file beside the target’s tmux start gate, then remove the file and exec the harness with one literal prompt argument. Host typecheck and all 109 existing tests passed.
-- [ ] Verify the full intake-to-process path, payload fidelity, cleanup, unsupported profiles and recovery. Record harness versions and delivery limits.
+- [x] Verify the full intake-to-process path, payload fidelity, cleanup, unsupported profiles and recovery. Record harness versions and delivery limits.
 
 Transport checkpoint. The first argv witness received an empty prompt when the inline start script went through systemd-run. The target now publishes that fixed script atomically in its private gate directory and executes it from disk. The isolated tmux rehearsal subsequently delivered the entire 60 KB context to all four argv witnesses, removed each staged prompt and reattached to the same Pi fixture after both daemons restarted.
+
+#### Managed initial prompt capability
+
+The controller requires a target that advertises prompt support for the selected agent in GET /health. The target verifies the executable basename and combined registry/profile arguments again at creation. Operators can give a supported executable a different registry ID. Unrecognized commands, modes and option combinations are ineligible. An eligible fallback can still be selected before creation. Existing attempts retain their original startup inputs across controller upgrades.
+
+| Harness inspected locally | Interactive startup interface | Supported profile flags (each takes one value) |
+| --- | --- | --- |
+| Codex CLI 0.174.0 | Positional PROMPT | --model, -m, --profile |
+| Claude Code 2.1.339 | Positional prompt | --model, --agent |
+| Vibe 3.0.3 | Positional INITIAL_PROMPT | --agent |
+| Pi 0.87.1 | Positional message | --model, --provider, --thinking |
+
+The target passes an end-of-options marker followed by a single JSON argument with instructions and context. The application intake limit remains 64 KiB. The staging file is private and removed before exec. As with any argv-based CLI, the prompt can be visible to local processes authorized to inspect the agent's command line. Existing operator-created sessions can still use their normal CLI arguments.
+
+Final T5 verification passed both workspace typechecks and builds, all 112 host tests and the isolated task-launch acceptance script. Installed CLI help established the interactive interfaces above. Instrumented child processes verified exact delivery for each name through the real HTTP, SQLite, systemd and tmux path, including multiline text, Unicode, control characters, shell syntax and a 60 KB context. The restart/retry check observed one startup receipt for the surviving session. Model inference and provider authentication were outside this test.

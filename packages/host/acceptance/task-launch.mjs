@@ -21,10 +21,22 @@ const targetPort = await port();
 let intakePort = await port(); while (intakePort === targetPort) intakePort = await port();
 const origin = p => "http://127.0.0.1:" + p;
 const children = new Set();
+// These argv witnesses use the four supported executable names. They record
+// exactly what the real tmux/scope launcher delivered without calling a model.
+const names = ["codex", "claude", "vibe", "pi"];
+for (const name of names) {
+  fs.writeFileSync(path.join(dir, name), String.raw`#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync("argv-${name}.jsonl", JSON.stringify(process.argv.slice(2)) + "\n");
+${name === "pi" ? 'import(' + JSON.stringify(path.resolve("packages/host/acceptance/fixtures/tmux-agent.mjs")) + ');' : ''}
+`, {mode:0o700});
+}
+const agents = Object.fromEntries(names.map(name => [name,{cmd:path.join(dir,name),args:[]}]));
+
 function start(name,config) {
   const cwd = path.join(dir,name); fs.mkdirSync(cwd,{recursive:true});
   fs.writeFileSync(path.join(cwd,"host.json"),JSON.stringify(config));
-  fs.writeFileSync(path.join(cwd,"agents.json"),JSON.stringify({updatedAt:1,agents:{fixture:{cmd:process.execPath,args:[path.resolve("packages/host/acceptance/fixtures/tmux-agent.mjs")]}}}));
+  fs.writeFileSync(path.join(cwd,"agents.json"),JSON.stringify({updatedAt:1,agents}));
   const child = spawn(process.execPath,[daemon],{env:{...process.env,SWITCHBOARD_DIR:cwd},stdio:"ignore"});
   children.add(child); child.once("exit",()=>children.delete(child)); return child;
 }
@@ -41,9 +53,9 @@ async function api(port,route,token,body,method) {
   if(!r.ok) throw Error("HTTP "+r.status); return r.status===204?null:r.json();
 }
 const target = {port:targetPort, token:admin, sessionBackend:"tmux", tmux:{socketPath:socket,ownerId:owner}};
-const intake = {port:intakePort,token:admin,taskApplications:{fixture:app},taskLaunch:{
-  hosts:{target:{url:origin(targetPort),token:admin}},applications:{fixture:{defaultProfile:"cheap",
-    profiles:{cheap:[{host:"target",workspace:"fixture",cwd:dir,agent:"fixture"}]}}}}};
+const intake = {port:intakePort,token:admin,taskApplications:{fixture:app},taskGate:{cooldownMs:0},taskLaunch:{
+  hosts:{target:{url:origin(targetPort),token:admin}},applications:{fixture:{defaultProfile:"pi",
+    profiles:Object.fromEntries(names.map(agent=>[agent,[{host:"target",workspace:"fixture",cwd:dir,agent}]]))}}}};
 let session;
 try {
   const conf=path.join(dir,"tmux.conf");
@@ -53,12 +65,32 @@ try {
   let worker=start("worker",target), controller=start("intake",intake);
   await until(()=>api(targetPort,"/health",admin),"target");
   await until(()=>api(intakePort,"/health",admin),"intake");
-  const body={version:1,instructions:"fixture",deduplication_key:"fixture-retry",execution:{workspace:"fixture"}};
+  const instructions = '--version\n@private-file\n"quoted" \u001b[2J \u0000 \r\n雪 $(touch executed) `touch executed`;';
+  const context = { nested: ["café", true, null], excerpt:"x".repeat(60000) };
+  const makeBody = profile => ({version:1,instructions,context,deduplication_key:"retry-"+profile,execution:{workspace:"fixture",profile}});
+  function verifyPrompt(name) {
+    const file = path.join(dir, "argv-"+name+".jsonl");
+    const records = fs.readFileSync(file,"utf8").trimEnd().split("\n");
+    assert.equal(records.length,1);
+    const argv = JSON.parse(records[0]);
+    assert.equal(argv.length,2);
+    assert.equal(argv[0],"--");
+    assert.ok(argv[1] === JSON.stringify({instructions,context}), name+" received the exact prompt");
+    assert.ok(!fs.existsSync(path.join(dir,"executed")));
+  }
+  for (const name of names.filter(n=>n!=="pi")) {
+    const {id}=await api(intakePort,"/tasks",app,makeBody(name));
+    await until(async()=>(await api(intakePort,"/tasks/"+id,app)).status==="awaiting_result",name+" prompt delivery");
+    verifyPrompt(name);
+  }
+  const body=makeBody("pi");
   const {id}=await api(intakePort,"/tasks",app,body);
   const lookup=()=>api(intakePort,"/tasks/"+id,app);
   const linked=await until(async()=>{const t=await lookup();return t.status==="running"&&t;},"linked running session");
   session=linked.attempts[0].session_id;
   const original=await api(targetPort,"/sessions/"+session,admin);
+  await until(()=>fs.existsSync(path.join(dir,"argv-pi.jsonl")), "Pi fixture startup");
+  verifyPrompt("pi");
   await stop(controller,"SIGKILL"); await stop(worker,"SIGKILL");
   worker=start("worker",target); controller=start("intake",intake);
   await until(()=>api(targetPort,"/health",admin),"restarted target");
@@ -76,8 +108,10 @@ try {
     assert.equal((await api(targetPort,"/sessions/"+session,admin)).exitCode,23);
   } finally { stream.close(); }
   assert.equal((await lookup()).attempts.length,1);
-  assert.equal((await api(targetPort,"/sessions",admin)).length,1);
-  console.log("PASS task launch, stable PTY after both daemons restart, deduplicated retry and exit reconciliation");
+  assert.equal((await api(targetPort,"/sessions",admin)).length,names.length);
+  verifyPrompt("pi");
+  assert.ok(!fs.readdirSync(path.join(dir,"worker","session-start-gates")).some(f=>f.endsWith(".prompt")));
+  console.log("PASS exact initial argv for four harness fixtures, prompt cleanup, stable PTY after restart, deduplicated retry and exit reconciliation");
 } finally {
   if(session)await api(targetPort,"/sessions/"+session,admin,undefined,"DELETE").catch(()=>{});
   for(const child of [...children])await stop(child);

@@ -84,7 +84,7 @@ export type HealthResponse = {
   hostLabel: string;
   platform: NodeJS.Platform;
   version: string;
-  agents: { name: string; available: boolean }[];
+  agents: { name: string; available: boolean; promptHarness?: import("./tasks/prompt.js").PromptHarness }[];
   sessionCount: number;
   /** Which backend this host spawns into. A display fact about the host, so the
    *  client can say it once per host instead of inferring it from each session. */

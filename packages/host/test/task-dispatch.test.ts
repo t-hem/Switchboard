@@ -79,3 +79,18 @@ test("a direct host cannot service a managed PTY and requests cannot supply perm
   assert.equal(store.lookup("app",task.id)?.status,"held");
   assert.equal(store.lookup("app",task.id)?.attempts.length,0);
 });
+
+test("a tmux host without the prompt capability holds a task before any create", async () => {
+  const store = new TaskStore(":memory:");
+  try {
+    const task = store.accept("app", {version:1, instructions:"needs a prompt"});
+    await store.dispatcher(config, async (_target, route) => {
+      assert.equal(route, "/health");
+      return {sessionBackend:"tmux", agents:[{name:"pi",available:true}]};
+    }).tick();
+    const result = store.lookup("app",task.id);
+    assert.equal(result?.status,"held");
+    assert.match(String(result?.events.at(-1)?.kind), /initial prompt delivery/);
+    assert.equal(result?.attempts.length,0);
+  } finally { store.close(); }
+});
