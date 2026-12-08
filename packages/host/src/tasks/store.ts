@@ -105,7 +105,8 @@ export class TaskStore {
       }
       this.db.prepare("UPDATE task_approvals SET decision='cancelled',decided=? WHERE task=? AND decision IS NULL").run(Date.now(),task);
       this.db.prepare("INSERT OR IGNORE INTO task_stops(task) VALUES(?)").run(task);
-      this.db.prepare("UPDATE tasks SET status='cancelled' WHERE id=? AND status<>'completed'").run(task);
+      if(this.db.prepare("UPDATE tasks SET status='cancelled' WHERE id=? AND status NOT IN ('completed','cancelled')").run(task).changes)
+        this.db.prepare("INSERT INTO task_events VALUES(?,?,'Task cancelled')").run(task, Date.now());
       this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=? AND expires<>-1").run(task);
       this.db.exec("COMMIT");return true;
     } catch(e){this.db.exec("ROLLBACK");throw e;}

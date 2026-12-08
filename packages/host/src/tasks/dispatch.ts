@@ -1,4 +1,4 @@
-import { digest, type Binding } from "./result-mcp.js";
+import { digest, sharedTools, type Binding } from "./result-mcp.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { SessionError } from "../sessions.js";
@@ -173,7 +173,8 @@ export class TaskDispatcher {
         }
         const {key,token}=claim;
         const origin=this.config.mcpBaseUrl!;
-        const binding:Binding={token,model:launch?.model,tools:launch?.tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
+        const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
+        const binding:Binding={token,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
         try {
           const session = await this.call(target, "/sessions", { agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
             requiredBackend: "tmux", initialPrompt: launch ? request.instructions : initialPrompt(request), extraArgs: option.args ?? [], label: launch?.label ?? String(row.source) + " · " + task, idempotencyKey: key });

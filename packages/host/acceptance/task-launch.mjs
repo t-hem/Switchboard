@@ -126,6 +126,16 @@ try {
   const bindingDir=path.join(dir,"worker","session-start-gates",stageId+".mcp");
   const attemptToken=fs.readFileSync(path.join(bindingDir,"token"),"utf8");
   const report={jsonrpc:"2.0",id:12,method:"tools/call",params:{name:"report_result",arguments:{findings:"Stage inspected"}}};
+  const shared=(name,args)=>api(intakePort,"/task-mcp/switchboard",attemptToken,{...report,params:{name,arguments:args}});
+  const question={question:"Publish fixture output?"};
+  const pending=(await shared("request_approval",question)).result.structuredContent;
+  assert.equal((await api(intakePort,"/tasks/"+handle.id,app)).status,"paused");
+  assert.ok((await shared("report_result",{findings:"too early"})).error);
+  assert.ok((await api(intakePort,"/task-approvals",admin)).some(a=>a.id===pending.id));
+  await assert.rejects(api(intakePort,"/task-approvals/"+pending.id,app,{decision:"approved"},"PUT"));
+  await api(intakePort,"/task-approvals/"+pending.id,admin,{decision:"approved"},"PUT");
+  assert.equal((await shared("request_approval",question)).result.structuredContent.decision,"approved");
+  console.log("PASS paused PTY task, operator-only decision and resumption on the same attempt");
   const recorded=await api(intakePort,"/task-mcp/switchboard",attemptToken,report);
   assert.equal(recorded.result.structuredContent.taskId,handle.id);
   await api(intakePort,"/sessions/"+handle.id,app,undefined,"DELETE");
