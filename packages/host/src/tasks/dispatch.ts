@@ -78,7 +78,7 @@ export class TaskDispatcher {
     });
   }
 
-  private claim(task: string, option: LaunchOption, origin: string) {
+  private claim(task: string, option: LaunchOption, origin: string, delivery?:string) {
     return this.transaction(() => {
       const now = Date.now();
       const changed = this.db.prepare(`UPDATE tasks SET status='launching' WHERE id=? AND status='ready'
@@ -86,7 +86,7 @@ export class TaskDispatcher {
       if (!changed.changes) return null;
       const key = "task-" + randomUUID();
       this.db.prepare(`INSERT INTO task_attempts(id,task_id,host,created_at,plan) VALUES(?,?,?,?,?)`)
-        .run(key, task, option.host, now, JSON.stringify({ ...option, origin }));
+        .run(key, task, option.host, now, JSON.stringify({ ...option, origin, delivery }));
       // -1 owns capacity through launch, reconciliation and execution. A missing
       // or unreachable session cannot release it without positive exit evidence.
       this.db.prepare("UPDATE launch_slots SET expires=-1 WHERE task=?").run(task);
@@ -158,15 +158,17 @@ export class TaskDispatcher {
       let reason = "No permitted launch profile matches this request";
       for (const option of options) {
         const target = this.config.hosts[option.host]!;
+        let delivery:string|undefined;
         try {
           const health = await this.call(target, "/health");
           if (!canLaunch(health, option) || !record(health) || health.taskMcpVersion!==1 || !Array.isArray(health.agents)
             || (launch && !health.agents.some(a=>a.name===option.agent && a.promptHarness===launch.harness))) {
             reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
           }
+          if(health.piDeliveryVersion===1 && health.agents.some(a=>a.name===option.agent && a.promptHarness==="pi")) delivery="pi-v1";
         } catch { reason = "Configured launch host unavailable"; continue; }
         if (this.stopped) return;
-        const claim = this.claim(task, option, target.url);
+        const claim = this.claim(task, option, target.url, delivery);
         if (!claim) {
           this.expire();
           break;

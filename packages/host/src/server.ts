@@ -143,6 +143,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     taskStore = store;
     store.mcp.register(app,deps.hostConfig.taskLaunch);
     const launchConfig=deps.hostConfig.taskLaunch;
+    store.deliveries.registerAdapter(app,launchConfig);
     if(launchConfig && !launchConfig.mcpBaseUrl && Object.values(launchConfig.hosts).every(host =>
       ["localhost","127.0.0.1","[::1]"].includes(new URL(host.url).hostname)))
       launchConfig.mcpBaseUrl="http://127.0.0.1:"+deps.hostConfig.port;

@@ -45,9 +45,9 @@ export class TaskStore {
     `);
     if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
       this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
-    this.deliveries=new Deliveries(this.db);
     this.mcp = new ResultMcp(this.db, (source,request,link)=>this.accept(source,request,true,link));
     this.gate = new LaunchGate(this.db, key, policy, send);
+    this.deliveries=new Deliveries(this.db);
   }
 
   submit(source: string, request: TaskRequest): string {
@@ -95,6 +95,7 @@ export class TaskStore {
       parent: this.db.prepare("SELECT parent,attempt,kind FROM task_links WHERE task=?").get(id) ?? null,
       relatedTasks: this.db.prepare("SELECT task,kind FROM task_links WHERE parent=? ORDER BY rowid").all(id),
       approvals: this.mcp.approvals.list(id),
+      deliveries: this.db.prepare("SELECT id,attempt,session,mode,state,reason FROM deliveries WHERE task=? AND caller=? ORDER BY rowid").all(id,source),
       events: this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
       attempts: this.db.prepare("SELECT id,host,session_id FROM task_attempts WHERE task_id=? ORDER BY rowid").all(id),
     };
