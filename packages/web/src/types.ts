@@ -26,6 +26,7 @@ export type Session = {
 export type AgentInfo = { name: string; available: boolean };
 
 export type Health = {
+  taskHistory?:boolean;
   hostLabel: string;
   platform: string;
   version: string;

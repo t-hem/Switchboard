@@ -154,7 +154,8 @@ export class TaskDispatcher {
       const request = JSON.parse(String(row.request)) as TaskRequest;
       if(!this.config.mcpBaseUrl) { this.hold(task,"Configure taskLaunch.mcpBaseUrl with the intake origin reachable from the target"); continue; }
       const launch=request.launch;
-      const options = optionsFor(this.config, String(row.source), request);
+      const selectedHost=request.execution?.host??this.db.prepare("SELECT host FROM application_hosts WHERE source=?").get(row.source!)?.host;
+      const options = optionsFor(this.config, String(row.source), request).filter(o=>!selectedHost||o.host===selectedHost);
       let reason = "No permitted launch profile matches this request";
       for (const option of options) {
         const target = this.config.hosts[option.host]!;

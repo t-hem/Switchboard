@@ -1,3 +1,4 @@
+import {TaskOperator} from "./operator.js";
 import {Deliveries} from "./deliveries.js";
 import type { Relation } from "./workflow.js";
 import fs from "node:fs";
@@ -15,6 +16,7 @@ export class TaskStore {
   private readonly db: DatabaseSync;
 
   readonly deliveries:Deliveries;
+  readonly operator:TaskOperator;
   readonly mcp: ResultMcp;
   readonly gate: LaunchGate;
 
@@ -48,6 +50,7 @@ export class TaskStore {
     this.mcp = new ResultMcp(this.db, (source,request,link)=>this.accept(source,request,true,link));
     this.gate = new LaunchGate(this.db, key, policy, send);
     this.deliveries=new Deliveries(this.db);
+    this.operator=new TaskOperator(this.db);
   }
 
   submit(source: string, request: TaskRequest): string {

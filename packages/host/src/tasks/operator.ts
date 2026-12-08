@@ -1,0 +1,35 @@
+import type {DatabaseSync} from "node:sqlite";
+import type {TaskLaunch} from "./routing.js";
+
+export class TaskOperator {
+  constructor(private db:DatabaseSync){
+    db.exec("CREATE TABLE IF NOT EXISTS application_hosts(source TEXT PRIMARY KEY,host TEXT NOT NULL)");
+  }
+  routes(config?:TaskLaunch){
+    return Object.entries(config?.applications??{}).map(([source,route])=>({
+      source,hosts:[...new Set(Object.values(route.profiles).flat().map(option=>option.host))],
+      selectedHost:this.db.prepare("SELECT host FROM application_hosts WHERE source=?").get(source)?.host??null
+    }));
+  }
+  select(config:TaskLaunch|undefined,source:string,host:unknown){
+    const route=this.routes(config).find(r=>r.source===source);
+    if(!route || (host!==null && (typeof host!=="string" || !route.hosts.includes(host))))return false;
+    if(host===null)this.db.prepare("DELETE FROM application_hosts WHERE source=?").run(source);
+    else this.db.prepare("INSERT OR REPLACE INTO application_hosts VALUES(?,?)").run(source,host);
+    return true;
+  }
+  list(before:number,source?:string){
+    return this.db.prepare(`SELECT rowid AS cursor,id,source,status,created_at AS createdAt,
+      substr(coalesce(json_extract(request,'$.launch.label'),json_extract(request,'$.instructions')),1,160) AS title
+      FROM tasks WHERE rowid<? AND (? IS NULL OR source=?) ORDER BY rowid DESC LIMIT 51`)
+      .all(before,source??null,source??null);
+  }
+  detail(id:string){
+    const task=this.db.prepare("SELECT id,source,status,created_at AS createdAt,result FROM tasks WHERE id=?").get(id);
+    if(!task)return null;
+    return {...task,result:task.result===null?null:JSON.parse(String(task.result)),
+      events:this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
+      attempts:this.db.prepare(`SELECT id,host,session_id AS sessionId,coalesce(json_extract(plan,'$.kind'),'temporary') AS kind,
+        coalesce(json_extract(plan,'$.onCompletion'),'preserve') AS onCompletion FROM task_attempts WHERE task_id=? ORDER BY rowid`).all(id)};
+  }
+}

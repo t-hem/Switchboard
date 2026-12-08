@@ -169,7 +169,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
       return harness ? { ...agent, promptHarness: harness } : agent;
     }),
-    taskMcpVersion:1, piDeliveryVersion:1,
+    taskHistory:!!taskStore, taskMcpVersion:1, piDeliveryVersion:1,
     sessionCount: deps.sessions.count,
     sessionBackend: deps.hostConfig.sessionBackend ?? "direct",
   }));
@@ -387,6 +387,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     });
 
     if (taskStore) {
+      const op=taskStore.operator, config=deps.hostConfig.taskLaunch;
+      api.get("/operator/task-routes",async()=>op.routes(config));
+      api.put<{Params:{source:string};Body:{host?:unknown}}>("/operator/task-routes/:source",async(req,reply)=>{
+        if(!op.select(config,req.params.source,req.body?.host))return reply.code(400).send({error:"Unknown application or unpermitted host"});
+        return reply.code(204).send();
+      });
+      api.get<{Querystring:{before?:string;source?:string}}>("/operator/tasks",async(req,reply)=>{
+        const before=Number(req.query.before??Number.MAX_SAFE_INTEGER);
+        if(!Number.isSafeInteger(before)||before<1)return reply.code(400).send({error:"Invalid history cursor"});
+        const rows=op.list(before,req.query.source);
+        return {tasks:rows.slice(0,50),next:rows.length>50?rows[49]!.cursor:null};
+      });
+      api.get<{Params:{id:string}}>("/operator/tasks/:id",async(req,reply)=>op.detail(req.params.id)??reply.code(404).send({error:"Unknown task"}));
       const approvals = taskStore.mcp.approvals;
       api.get("/task-approvals", async () => approvals.list());
       api.put<{Params:{id:string},Body:{decision?:unknown}}>("/task-approvals/:id", async (req,reply) => {
