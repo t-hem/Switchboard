@@ -1,10 +1,11 @@
+import {registerPiDelivery,type PiDeliveryApi} from "./pi-delivery.js";
 // Pi loads this extension per managed session. Its registered names are the
 // original MCP tool names, so caller-authored stage instructions stay usable.
 import fs from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-type Pi = {
+type Pi = PiDeliveryApi & {
   registerTool(tool: {
     name: string;
     label: string;
@@ -19,6 +20,9 @@ export default async function (pi: Pi) {
     name: string;
     url: string;
   }[];
+  const controller=servers.find(server=>server.name==="switchboard");
+  if(controller && process.env.SWITCHBOARD_PI_DELIVERY==="1")
+    registerPiDelivery(pi,controller.url,process.env.SWITCHBOARD_MCP_TOKEN!);
   const clients: Client[] = [];
   const names = new Set<string>();
   pi.on("session_shutdown", async () => {

@@ -158,7 +158,7 @@ export class TaskDispatcher {
       let reason = "No permitted launch profile matches this request";
       for (const option of options) {
         const target = this.config.hosts[option.host]!;
-        let delivery:string|undefined;
+        let delivery:"pi-v1"|undefined;
         try {
           const health = await this.call(target, "/health");
           if (!canLaunch(health, option) || !record(health) || health.taskMcpVersion!==1 || !Array.isArray(health.agents)
@@ -176,7 +176,7 @@ export class TaskDispatcher {
         const {key,token}=claim;
         const origin=this.config.mcpBaseUrl!;
         const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
-        const binding:Binding={token,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
+        const binding:Binding={token,delivery,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
         try {
           const session = await this.call(target, "/sessions", { agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
             requiredBackend: "tmux", initialPrompt: launch ? request.instructions : initialPrompt(request), extraArgs: option.args ?? [], label: launch?.label ?? String(row.source) + " · " + task, idempotencyKey: key });

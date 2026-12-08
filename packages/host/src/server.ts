@@ -168,7 +168,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
       return harness ? { ...agent, promptHarness: harness } : agent;
     }),
-    taskMcpVersion:1,
+    taskMcpVersion:1, piDeliveryVersion:1,
     sessionCount: deps.sessions.count,
     sessionBackend: deps.hostConfig.sessionBackend ?? "direct",
   }));
@@ -448,7 +448,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       }
       if(body.taskMcp!==undefined) {
         const binding=body.taskMcp;
-        if(!body.initialPrompt || !object(binding) || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
+        if(!body.initialPrompt || !object(binding) || (binding.delivery!==undefined && binding.delivery!=="pi-v1") || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
           || !Array.isArray(binding.servers) || !binding.servers.every(s=>object(s)&&toolName(s.name)&&typeof s.url==="string"&&/^https?:\/\//.test(s.url))
           || (binding.tools!==undefined && !(Array.isArray(binding.tools)&&binding.tools.every(toolName)))
           || (binding.model!==undefined && (typeof binding.model!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,255}$/.test(binding.model))))

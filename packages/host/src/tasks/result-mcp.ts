@@ -20,6 +20,7 @@ import type { TaskRequest } from "./intake.js";
 import { object, type HttpServer } from "./launch-request.js";
 
 export type Binding = {
+  delivery?: "pi-v1";
   servers: { name: string; url: string }[];
   token: string;
   tools?: string[];

@@ -82,6 +82,7 @@ export type HostConfig = {
 
 export type HealthResponse = {
   taskMcpVersion?:number;
+  piDeliveryVersion?: number;
   hostLabel: string;
   platform: NodeJS.Platform;
   version: string;

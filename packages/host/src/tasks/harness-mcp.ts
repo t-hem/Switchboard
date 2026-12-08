@@ -35,6 +35,7 @@ export function configureMcp(
   }
   write("token", binding.token);
   if (harness === "pi") {
+    if(binding.delivery==="pi-v1") env.SWITCHBOARD_PI_DELIVERY="1";
     env.SWITCHBOARD_MCP_BINDING = write("servers.json", JSON.stringify(binding.servers));
     if (binding.tools)
       flags.push(
