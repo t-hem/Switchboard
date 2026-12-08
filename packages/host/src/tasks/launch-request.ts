@@ -1,44 +1,90 @@
 import path from "node:path";
 import type { TaskRequest } from "./intake.js";
 
-export type HttpServer = { name: string; transport: "http"; url: string; headers?: Record<string,string> };
-export type LaunchRequest = { harness: string; model?: string; cwd?: string; label?: string; prompt: string;
-  mcpServers?: HttpServer[]; tools?: string[]; idempotencyKey?: string };
+export type HttpServer = { name: string; transport: "http"; url: string; headers?: Record<string, string> };
+export type LaunchRequest = {
+  harness: string;
+  model?: string;
+  cwd?: string;
+  label?: string;
+  prompt: string;
+  mcpServers?: HttpServer[];
+  tools?: string[];
+  idempotencyKey?: string;
+};
 
-export function object(v: unknown): v is Record<string,unknown> {
+export function object(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
-export const toolName = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v);
+export const toolName = (v: unknown): v is string =>
+  typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v);
 const text = (v: unknown): v is string => typeof v === "string" && !!v.trim() && !v.includes("\0");
 
 export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
-  if (!object(body) || !Object.keys(body).every(k=>["harness","model","cwd","label","prompt","mcpServers","tools","idempotencyKey"].includes(k))
-    || !toolName(body.harness) || !text(body.prompt)) return;
-  for (const k of ["label","idempotencyKey"] as const) if (body[k] !== undefined && (!text(body[k]) || body[k].length>256)) return;
+  if (
+    !object(body) ||
+    !Object.keys(body).every((k) =>
+      ["harness", "model", "cwd", "label", "prompt", "mcpServers", "tools", "idempotencyKey"].includes(k),
+    ) ||
+    !toolName(body.harness) ||
+    !text(body.prompt)
+  )
+    return;
+  for (const k of ["label", "idempotencyKey"] as const)
+    if (body[k] !== undefined && (!text(body[k]) || body[k].length > 256)) return;
   if (body.cwd !== undefined && (!text(body.cwd) || !path.posix.isAbsolute(body.cwd))) return;
-  if (body.model !== undefined && (typeof body.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,255}$/.test(body.model))) return;
+  if (
+    body.model !== undefined &&
+    (typeof body.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,255}$/.test(body.model))
+  )
+    return;
   if (body.tools !== undefined && (!Array.isArray(body.tools) || !body.tools.every(toolName))) return;
   if (body.mcpServers !== undefined) {
     if (!Array.isArray(body.mcpServers) || body.mcpServers.length > 16) return;
     const names = new Set(["switchboard"]);
     for (const s of body.mcpServers) {
-      if (!object(s) || !toolName(s.name) || names.has(s.name) || s.transport !== "http" || typeof s.url !== "string") return;
+      if (
+        !object(s) ||
+        !toolName(s.name) ||
+        names.has(s.name) ||
+        s.transport !== "http" ||
+        typeof s.url !== "string"
+      )
+        return;
       names.add(s.name);
       try {
         const url = new URL(s.url);
-        if (!["http:","https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return;
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          url.username ||
+          url.password ||
+          url.search ||
+          url.hash
+        )
+          return;
         if (s.headers !== undefined) {
           if (!object(s.headers)) return;
-          for (const [k,v] of Object.entries(s.headers)) {
-            if (typeof v !== "string" || /^(host|connection|content-length|transfer-encoding|upgrade|proxy-.*)$/i.test(k)) return;
-            new Headers([[k,v]]);
+          for (const [k, v] of Object.entries(s.headers)) {
+            if (
+              typeof v !== "string" ||
+              /^(host|connection|content-length|transfer-encoding|upgrade|proxy-.*)$/i.test(k)
+            )
+              return;
+            new Headers([[k, v]]);
           }
         }
-      } catch { return; }
+      } catch {
+        return;
+      }
     }
   }
-  const {prompt, idempotencyKey, ...launch} = body as LaunchRequest;
-  return {version:1,instructions:prompt,launch,...(idempotencyKey ? {deduplication_key:idempotencyKey} : {})};
+  const { prompt, idempotencyKey, ...launch } = body as LaunchRequest;
+  return {
+    version: 1,
+    instructions: prompt,
+    launch,
+    ...(idempotencyKey ? { deduplication_key: idempotencyKey } : {}),
+  };
 }
 
 // Cover malformed intake as well as accepted requests. Header values never
@@ -46,6 +92,10 @@ export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
 export function redactHeaders(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactHeaders);
   if (!object(value)) return value;
-  return Object.fromEntries(Object.entries(value).map(([k,v]) => [k,
-    k.toLowerCase()==="headers" ? "[redacted]" : redactHeaders(v)]));
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [
+      k,
+      k.toLowerCase() === "headers" ? "[redacted]" : redactHeaders(v),
+    ]),
+  );
 }

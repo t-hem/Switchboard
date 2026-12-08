@@ -9,6 +9,7 @@ import { parseLaunch } from "../src/tasks/routing.js";
 
 const appToken = "fixture-token-for-tests";
 const config = parseLaunch({
+  mcpBaseUrl:"http://controller",
   hosts: { a: { url: "http://alpha", token: "admin" }, b: { url: "http://beta", token: "admin" } },
   applications: { app: { defaultProfile: "routine", profiles: { routine: ["a","b"].map(host => ({
     host, agent: "pi", workspace: "demo", cwd: "/tmp/demo", args: ["--model","cheap"],

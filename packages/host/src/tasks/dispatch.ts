@@ -119,7 +119,8 @@ export class TaskDispatcher {
 
   private async run() {
     const attempts = this.db.prepare(`SELECT a.* FROM task_attempts a JOIN tasks t ON t.id=a.task_id
-      JOIN launch_slots slot ON slot.task=t.id WHERE slot.expires=-1 AND a.plan IS NOT NULL`).all();
+      JOIN launch_slots slot ON slot.task=t.id LEFT JOIN task_stops stop ON stop.task=t.id
+      WHERE (slot.expires=-1 OR (stop.acknowledged=0 AND a.session_id IS NOT NULL)) AND a.plan IS NOT NULL`).all();
     const inventories = new Map<string, Promise<unknown>>();
     for (const attempt of attempts) {
       if (this.stopped) return;
@@ -129,13 +130,15 @@ export class TaskDispatcher {
         if (!target || target.url !== JSON.parse(String(attempt.plan)).origin) throw Error("Host configuration changed");
         if (!inventories.has(host)) inventories.set(host, this.call(target, "/sessions"));
         const sessions = await inventories.get(host)!;
-        const match = Array.isArray(sessions) && sessions.find(s => sessionInfo(s) && s.idempotencyKey === key);
+        if (!Array.isArray(sessions)) throw Error("Invalid session inventory");
+        const match = sessions.find(s => sessionInfo(s) && s.idempotencyKey === key);
         const stop=this.db.prepare("SELECT acknowledged FROM task_stops WHERE task=?").get(task);
         if (stop && match && !stop.acknowledged) {
           await this.call(target,"/sessions/"+encodeURIComponent(match.id),undefined,"DELETE");
           this.db.prepare("UPDATE task_stops SET acknowledged=1 WHERE task=?").run(task);
         }
-        if (!match && stop?.acknowledged) {
+        if (!match && stop && (stop.acknowledged || attempt.session_id)) {
+          this.db.prepare("UPDATE task_stops SET acknowledged=1 WHERE task=?").run(task);
           this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
           continue;
         }
@@ -149,6 +152,7 @@ export class TaskDispatcher {
       if (this.stopped) return;
       const task = String(row.id);
       const request = JSON.parse(String(row.request)) as TaskRequest;
+      if(!this.config.mcpBaseUrl) { this.hold(task,"Configure taskLaunch.mcpBaseUrl with the intake origin reachable from the target"); continue; }
       const launch=request.launch;
       const options = optionsFor(this.config, String(row.source), request);
       let reason = "No permitted launch profile matches this request";

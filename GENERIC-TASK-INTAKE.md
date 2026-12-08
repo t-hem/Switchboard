@@ -1,6 +1,6 @@
 # Generic task intake for Switchboard
 
-**Resume here** — T6, bind explicit result reporting to the managed attempt. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation. The current host exposes POST /sessions.
+**Resume here** — T7, beginning with the request_approval checkpoint. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation.
 
 ## Ownership and first contract
 
@@ -28,7 +28,7 @@ Commit each checked step with its verification result here. Keep Resume here cur
 - [x] T3. Gate every launch, including child tasks and escalation. Atomically reserve capacity, check relevant existing work, enforce configured concurrency, deadlines and cooldowns. Put the proposed JEV decision immediately before provisioning and record its reason. If a required gate is unavailable, leave the task pending with a visible reason. Set operational thresholds with the owner before enabling automated dispatch. Advertise token limits only for profiles where consumption can be measured and bounded.
 - [x] T4. Resolve requested host, profile and workspace against server-owned allowlists. Use configured low-cost defaults and permitted fallback profiles. Persist a stable attempt key before invoking POST /sessions. Reconcile ambiguous create outcomes against the selected host before retry or fallback. Test crashes around creation, host unavailability and persistent tmux reattachment. Reject requested permission restrictions that the chosen runtime cannot enforce.
 - [x] T5. Add initial prompt delivery per supported harness. Serialize instructions and structured context, use literal argv or a private prompt file when supported, and use a harness-confirmed ready point for interactive input. Test multiline text, quotes, control characters, Unicode and large context. Record a capability matrix for Codex, Claude Code, Vibe and Pi. Expose unsupported combinations before launch.
-- [ ] T6. Add a session-scoped MCP report_result tool. Authenticate the attempt server-side. Atomically persist findings and artifact references, returning the same acknowledgement on repeat delivery. Keep results after the PTY closes. Record a session exit without a result as an unresolved attempt. Test stale attempts, terminal exit, repeat reports and cross-caller access.
+- [x] T6. Add a session-scoped MCP report_result tool. Authenticate the attempt server-side. Atomically persist findings and artifact references, returning the same acknowledgement on repeat delivery. Keep results after the PTY closes. Record a session exit without a result as an unresolved attempt. Test stale attempts, terminal exit, repeat reports and cross-caller access.
 - [ ] T7. Add request_approval, request_escalation, request_task, get_task_context and notify_owner in individual checkpoints. Persist approval decisions and paused status. Carry context and parent linkage into gated escalation and child requests. Restrict context fetches to the requesting app's configured integration. Keep Discord webhook credentials server-side. For callbacks use preconfigured destinations, signed event IDs and bounded retries, retaining polling as a recovery path.
 - [ ] T8. Add authenticated context delivery to an identified managed session. Persist a delivery ID and report queued, delivered, failed or uncertain. Active messages wait for a safe interaction point. Immediate messages request a turn, with interruption available only when the caller and harness permit it. Test busy, disconnected and resumed sessions. After an ambiguous write expose uncertainty to avoid duplicate turns. Passive inbox retrieval and conversation policy belong to Agent Discord.
 - [ ] T9. Extend the machine UI with caller grouping, host selection, task history and linked sessions. Identify temporary task sessions and permanent agents explicitly. Apply the configured preservation policy on completion. Emit registration/disconnect events for actual managed-session transitions and reconcile presence after restart. Test browser detach and host restart with a surviving tmux session.
@@ -111,6 +111,44 @@ Final T5 verification passed both workspace typechecks and builds, all 112 host 
 
 - [x] Normalize the external launch envelope at authenticated task intake, retain v1 compatibility, and redact request headers in operator history and task lookup. A missing cwd selects the configured profile workspace. Requested stage directories must belong to that workspace. Configure exact upstream URLs in the application's mcpUrls array.
 - [x] Bind the report tool to a durable attempt, expose scoped upstream tools, and wire the session creation and stop paths used by job-finder.
-- [ ] Verify adapters, results, retries, credential isolation and recovery.
+- [x] Verify adapters, results, retries, credential isolation and recovery. Workspace typechecks and builds passed, all 113 host tests passed, and both isolated acceptance runs passed.
 
-T6 transport checkpoint. POST /tasks and the application-authenticated POST /sessions adapter accept the flat launch envelope. DELETE /sessions/{returned-id} requests a scoped stop. Each attempt gets a unique bearer credential for the intake host’s /task-mcp endpoints. Only its digest is retained by intake. Operator-approved upstream endpoints run behind a tool-filtering relay. The target generates private per-session harness configuration. Typechecks, builds, the existing host suite and the isolated four-harness tmux startup/recovery rehearsal passed. MCP behavior checks follow.
+T6 transport checkpoint. POST /tasks and the application-authenticated POST /sessions adapter accept the flat launch envelope. DELETE /sessions/{returned-id} requests a scoped stop. Each attempt gets a unique bearer credential for the intake host’s /task-mcp endpoints. Only its digest is retained by intake. Operator-approved upstream endpoints run behind a tool-filtering relay. The target generates private per-session harness configuration. Typechecks, builds, the existing host suite and the isolated four-harness tmux startup/recovery rehearsal passed.
+
+#### Connecting an application
+
+1. Configure an application bearer credential in `taskApplications` on the intake host. Use it for submission, lookup and stop. Add a launch profile as in T4, with the agent set to the registered harness and its cwd set to the application's default working directory on the worker.
+2. Set `taskLaunch.applications.<application>.mcpUrls` to the exact upstream HTTP MCP URLs the application may submit. The intake host connects to those URLs, so a loopback URL refers to the intake machine. For a remote worker, set `taskLaunch.mcpBaseUrl` to the intake origin reachable from that worker. Use HTTPS across untrusted networks. With local workers, Switchboard can derive a loopback origin.
+3. POST the launch envelope to `/tasks` or to the job-finder-compatible `/sessions` route. The example below omits `cwd` to use the profile default. To select a stage directory, provide an existing absolute path under the configured profile directory on the worker. The caller owns the prompt, including its persona, skill instructions and posting text.
+
+~~~json
+{
+  "harness": "pi",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash",
+  "label": "jobs:example:assemble",
+  "prompt": "Assemble the resume for this stage. Call get_task first and finalize_resume when finished.",
+  "mcpServers": [{
+    "name": "job-finder",
+    "transport": "http",
+    "url": "http://127.0.0.1:7780/mcp",
+    "headers": { "Authorization": "Bearer <stage credential>" }
+  }],
+  "tools": ["get_task", "finalize_resume"],
+  "idempotencyKey": "example-assemble-attempt"
+}
+~~~
+
+4. Retain the returned ID and poll `GET /tasks/{id}` using the application credential. Reuse the same idempotency key and request on HTTP retries. The managed agent can call `report_result` with a `findings` string, object or array and optional `artifacts` array of reference strings. An identical repeat receives the same acknowledgement. Terminal exit before a report leaves the task in `awaiting_result`.
+5. If a stage already ends with a specific application tool, configure its name under the application's `resultTools`, e.g. `{"job-finder":["finalize_resume"]}`. A successful call through the relay records the returned findings and the tool identity. Otherwise instruct the agent to call `report_result`. An application that owns the PTY lifetime can request teardown with `DELETE /sessions/{id}`; completed findings remain available.
+6. Inspect submissions and gate decisions in Settings → Inspect incoming requests. Switchboard redacts MCP request headers in the inspector and task lookup. Upstream credentials are stored in the intake host's private task database for use by the relay. The worker receives an attempt-scoped credential. The tool list filters discovery and invocation on submitted MCP servers. Native file and shell permissions depend on the selected harness and execution profile.
+
+#### Harness coverage
+
+| Harness | Model and tool delivery | Verification |
+| --- | --- | --- |
+| Pi | Model flag and per-session extension exposing MCP tool names directly. With an explicit tools list, launch disables built-ins and ambient extensions. | Installed Pi 0.87.1 used a local streaming model fixture to call both an application tool and report_result. |
+| Codex | Model flag and per-server MCP configuration overrides with a bearer-token environment variable. | CLI parsed the MCP configuration. Managed startup and recovery used a harness fixture. |
+| Claude Code | Model flag and private strict MCP configuration file. | Managed startup and recovery used a harness fixture. |
+| Vibe | Private VIBE_HOME with model and streamable HTTP MCP configuration. The requested model must resolve in the worker's Vibe configuration. | Configuration checked against the installed schema. Managed startup and recovery used a harness fixture. |
+
+To repeat the checks after building, run `npm test`, `node packages/host/acceptance/task-launch.mjs` and `node packages/host/acceptance/pi-mcp.mjs`. Set `PI_BIN` to the installed Pi executable if the shell launcher depends on the user's home directory. The Pi test uses a temporary home and a disposable local model. Live provider credentials and a real job-finder stage are unnecessary for these checks.

@@ -110,6 +110,29 @@ try {
   assert.equal((await api(targetPort,"/sessions",admin)).length,names.length);
   verifyPrompt("pi");
   assert.ok(!fs.readdirSync(path.join(dir,"worker","session-start-gates")).some(f=>f.endsWith(".prompt")));
+  // Exercise the application-facing spawner contract. The app receives a
+  // task handle immediately and can close only the session behind that handle.
+  const external = {harness:"pi",model:"fixture/cheap",prompt:"Read the fixture stage",label:"fixture:assemble",
+    tools:[],idempotencyKey:"stage-retry"};
+  const handle = await api(intakePort,"/sessions",app,external);
+  assert.equal((await api(intakePort,"/sessions",app,external)).id,handle.id);
+  const stage=await until(async()=>{const v=await api(intakePort,"/tasks/"+handle.id,app);return v.status==="running"&&v;},"flat request launch");
+  const stageId=stage.attempts[0].session_id;
+  const child=await api(targetPort,"/sessions/"+stageId,admin);
+  assert.equal(child.cwd,dir);assert.equal(child.label,external.label);
+  await until(()=>fs.readFileSync(path.join(dir,"argv-pi.jsonl"),"utf8").includes(external.prompt),"stage prompt receipt");
+  const args=JSON.parse(fs.readFileSync(path.join(dir,"argv-pi.jsonl"),"utf8").trimEnd().split("\n").at(-1));
+  assert.equal(args[args.indexOf("--model")+1],external.model);assert.equal(args.at(-1),external.prompt);
+  const bindingDir=path.join(dir,"worker","session-start-gates",stageId+".mcp");
+  const attemptToken=fs.readFileSync(path.join(bindingDir,"token"),"utf8");
+  const report={jsonrpc:"2.0",id:12,method:"tools/call",params:{name:"report_result",arguments:{findings:"Stage inspected"}}};
+  const recorded=await api(intakePort,"/task-mcp/switchboard",attemptToken,report);
+  assert.equal(recorded.result.structuredContent.taskId,handle.id);
+  await api(intakePort,"/sessions/"+handle.id,app,undefined,"DELETE");
+  await until(async()=>!(await api(targetPort,"/sessions",admin)).some(s=>s.id===stageId),"application-scoped PTY stop");
+  const completed=await api(intakePort,"/tasks/"+handle.id,app);
+  assert.equal(completed.status,"completed");assert.equal(completed.result.findings,"Stage inspected");
+  console.log("PASS application POST /sessions with model, label, optional cwd, stable handle, explicit result and scoped stop");
   console.log("PASS exact initial argv for four harness fixtures, prompt cleanup, stable PTY after restart, deduplicated retry and exit reconciliation");
 } finally {
   if(session)await api(targetPort,"/sessions/"+session,admin,undefined,"DELETE").catch(()=>{});

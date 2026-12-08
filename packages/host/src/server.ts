@@ -141,9 +141,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { TaskStore } = await import("./tasks/store.js");
     const store = new TaskStore(path.join(configDir(), "tasks.sqlite"), process.env.OPENROUTER_API_KEY, deps.hostConfig.taskGate);
     taskStore = store;
-    store.mcp.register(app);
-    if(deps.hostConfig.taskLaunch && !deps.hostConfig.taskLaunch.mcpBaseUrl)
-      deps.hostConfig.taskLaunch.mcpBaseUrl="http://127.0.0.1:"+deps.hostConfig.port;
+    store.mcp.register(app,deps.hostConfig.taskLaunch);
+    const launchConfig=deps.hostConfig.taskLaunch;
+    if(launchConfig && !launchConfig.mcpBaseUrl && Object.values(launchConfig.hosts).every(host =>
+      ["localhost","127.0.0.1","[::1]"].includes(new URL(host.url).hostname)))
+      launchConfig.mcpBaseUrl="http://127.0.0.1:"+deps.hostConfig.port;
     const dispatcher = deps.hostConfig.taskLaunch && store.dispatcher(deps.hostConfig.taskLaunch);
     if (dispatcher) {
       app.addHook("onListen", async () => dispatcher.start());

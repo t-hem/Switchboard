@@ -1,4 +1,5 @@
 import path from "node:path";
+import { object as isObject, toolName } from "./launch-request.js";
 import type { TaskRequest } from "./intake.js";
 
 export type Destination = { url: string; token: string };
@@ -6,7 +7,7 @@ export type LaunchOption = { host: string; workspace: string; cwd: string; agent
 export type TaskLaunch = {
   mcpBaseUrl?: string;
   hosts: Record<string, Destination>;
-  applications: Record<string, { defaultProfile: string; mcpUrls?: string[]; profiles: Record<string, LaunchOption[]> }>;
+  applications: Record<string, { defaultProfile: string; mcpUrls?: string[]; resultTools?: Record<string,string[]>; profiles: Record<string, LaunchOption[]> }>;
 };
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -44,7 +45,10 @@ export function parseLaunch(raw: unknown, applications: Record<string, string>):
     }
     if (app.mcpUrls !== undefined && !(Array.isArray(app.mcpUrls) && app.mcpUrls.every(v => typeof v === "string")))
       throw Error("Invalid allowed MCP endpoints for " + id);
-    routes[id] = { defaultProfile: app.defaultProfile, profiles, mcpUrls: app.mcpUrls as string[] | undefined };
+    if (app.resultTools !== undefined && !(isObject(app.resultTools) && Object.entries(app.resultTools).every(
+      ([server,tools]) => server !== "switchboard" && toolName(server) && Array.isArray(tools) && tools.every(toolName))))
+      throw Error("Invalid delegated result tools for " + id);
+    routes[id] = { resultTools:app.resultTools as Record<string,string[]>|undefined, defaultProfile: app.defaultProfile, profiles, mcpUrls: app.mcpUrls as string[] | undefined };
   }
   if (raw.mcpBaseUrl !== undefined && (typeof raw.mcpBaseUrl !== "string" || !/^https?:/.test(raw.mcpBaseUrl)
     || new URL(raw.mcpBaseUrl).origin !== raw.mcpBaseUrl)) throw Error("Expected intake origin for taskLaunch.mcpBaseUrl");
