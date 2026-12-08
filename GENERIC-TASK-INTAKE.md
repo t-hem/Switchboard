@@ -164,10 +164,22 @@ To repeat the checks after building, run `npm test`, `node packages/host/accepta
 
 - [x] Verification. Both workspace typechecks and builds passed, as did all 115 host tests. The isolated tmux acceptance run exercised operator-only approval and completion on the same attempt. Integration tests covered approval persistence, denied decisions, child and escalation deduplication, concurrency and JEV holds, and child launch after capacity became available. Disposable HTTP services exercised context lookup, webhook deduplication, signed callback delivery and bounded retry across database reopen. The installed Pi acceptance test passed with a local model fixture.
 
-Operators currently decide approvals through the host-admin HTTP API. A live agent retrieves the decision by repeating its approval question. Automatic delivery of a decision into an idle agent's chat belongs to T8. The integration tests use local credentials and destinations; live Discord and external application endpoints still need deployment-specific verification.
+Operators currently decide approvals through the host-admin HTTP API. A live agent retrieves the decision by repeating its approval question. T8 adds automatic decision delivery for live Pi sessions with a delivery adapter. The integration tests use local credentials and destinations; live Discord and external application endpoints still need deployment-specific verification.
 
 ### T8 managed chat delivery
 
 - [x] Authenticated intake and durable receipts. POST /tasks/{task}/sessions/{session}/deliveries with the application bearer and {"content":"Additional context","mode":"active","idempotencyKey":"update-1"}. Poll GET on the same path plus /{deliveryId}. Find the PTY session ID in the task's attempts. The owner can send by default. Configure deliveryCallers on the receiving application's launch route to grant another registered caller such as Agent Discord delivery access. Each caller can read its own receipts.
 - [x] Attempt-bound transfer and recovery. The adapter claims only on the latest running attempt, using its private bearer. Disconnection before claim leaves work queued. Claim commits uncertain before returning content. Only the matching receipt can acknowledge delivery; a lost claim or ambiguous harness write never retries the turn. A positive pre-write deferral can requeue. Exit or supersession fails queued requests. An operator decision for a live capable session queues an immediate, non-interrupting update in the decision transaction.
 - [x] Pi delivery. New Pi attempts on a worker advertising piDeliveryVersion 1 receive a private adapter. Active and non-interrupting immediate messages start a turn when Pi is idle. Immediate messages take queue priority. To permit native Pi steering during a busy turn, set allowDeliveryInterrupt on the sender's launch route and send mode immediate with interrupt true. The adapter waits through pending input, editor drafts and UI prompts, rechecks readiness after claim, and acknowledges Pi's message_end event for the exact injected message. Receipt delivery means the chat accepted the content; the task result remains separate.
+
+
+Live context delivery currently supports Pi. Codex, Claude Code, Vibe and pre-T8 sessions return a failed receipt when targeted. Their initial prompt paths continue to work. Detached browsers have no effect on delivery. Reattaching to the same surviving tmux process preserves its queue. Switching Pi to another conversation or reloading the extension retires the original chat adapter.
+
+| Receipt | Meaning for the caller |
+| --- | --- |
+| queued | Switchboard has the content. Poll the receipt while the attempt is busy, paused or disconnected. |
+| delivered | Pi emitted the matching chat message event. Poll the task separately for findings. |
+| failed | Switchboard established that the queued message could not be delivered. Read the reason before choosing another session. |
+| uncertain | Switchboard committed a claim and has no matching acknowledgement yet. Poll using the original delivery ID. Submitting a new key could start a second turn. |
+
+- [x] Verify recovery and harness semantics. The host tests cover application isolation, delegated senders, permission to steer, retry-key conflicts, readiness changing during claim, operator input, repeated acknowledgements, missing acknowledgements, database reopen, session exit and approval wake-up. In the isolated acceptance run a real Pi in managed tmux waited through a busy turn, survived restarts of the intake and worker daemons, then delivered the original multiline update exactly once to a local model. Use the installed Pi CLI entry point as PI_BIN when running both acceptance scripts to exercise live Pi.

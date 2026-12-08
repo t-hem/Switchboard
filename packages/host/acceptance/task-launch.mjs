@@ -1,4 +1,5 @@
 // Real task intake, target daemon and tmux owner, all in disposable state.
+import Fastify from "fastify";
 import { WebSocket } from "ws";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -143,6 +144,55 @@ try {
   const completed=await api(intakePort,"/tasks/"+handle.id,app);
   assert.equal(completed.status,"completed");assert.equal(completed.result.findings,"Stage inspected");
   console.log("PASS application POST /sessions with model, label, optional cwd, stable handle, explicit result and scoped stop");
+  if(process.env.PI_BIN){
+    const fixture=Fastify();
+    const content="/quit\nUpdated context 雪";
+    let turns=0, observed=false, release;
+    const busy=new Promise(resolve=>{release=resolve;});
+    fixture.post("/v1/chat/completions",async(req,reply)=>{
+      turns++;
+      if(turns===1)await busy;
+      else observed=req.body.messages.some(m=>m.content===content || (Array.isArray(m.content)&&m.content.some(c=>c.text===content)));
+      const chunks=[{delta:{role:"assistant",content:"Fixture reply."},finish_reason:null},{delta:{},finish_reason:"stop"}]
+        .map(choice=>"data: "+JSON.stringify({id:"local",object:"chat.completion.chunk",created:1,model:"cheap",choices:[{index:0,...choice}]})+"\n\n");
+      return reply.type("text/event-stream").send(chunks.join("")+"data: [DONE]\n\n");
+    });
+    try{
+      const base=await fixture.listen({port:0,host:"127.0.0.1"});
+      fs.writeFileSync(path.join(dir,"models.json"),JSON.stringify({providers:{fixture:{baseUrl:base+"/v1",api:"openai-completions",apiKey:"fixture",models:[{id:"cheap"}]}}}));
+      const pi=process.env.PI_BIN;
+      // The fixture worker discovers harnesses by basename. Keep its executable
+      // named pi while selecting the installed CLI and a temporary agent home.
+      fs.writeFileSync(path.join(dir,"pi"),`#!${process.execPath}
+process.env.HOME=${JSON.stringify(dir)};
+process.env.PI_CODING_AGENT_DIR=process.env.HOME;
+process.env.PI_OFFLINE="1";
+process.argv=[process.execPath,${JSON.stringify(pi)},"--offline","--no-approve","--no-session",...process.argv.slice(2)];
+import(require("node:url").pathToFileURL(process.argv[1]).href);`);
+      // Acknowledgement of DELETE precedes release of the controller's launch slot.
+      const {DatabaseSync}=await import("node:sqlite");
+      const check=new DatabaseSync(path.join(dir,"intake","tasks.sqlite"),{readOnly:true});
+      try{await until(()=>check.prepare("SELECT expires FROM launch_slots WHERE task=?").get(handle.id)?.expires===0,"release previous stage slot");}finally{check.close();}
+      const task=(await api(intakePort,"/sessions",app,{...external,prompt:"Start the local fixture.",idempotencyKey:"live-chat"})).id;
+      const details=await until(async()=>{const t=await api(intakePort,"/tasks/"+task,app);return t.status==="running"&&t;},"real managed Pi").catch(async err=>{throw Error(err.message+" "+JSON.stringify((await api(intakePort,"/tasks/"+task,app)).events));});
+      session=details.attempts[0].session_id;
+      await until(()=>turns===1,"first Pi turn");
+      const route="/tasks/"+task+"/sessions/"+session+"/deliveries";
+      const update={idempotencyKey:"posting-update",content,mode:"active"};
+      const receipt=await api(intakePort,route,app,update);
+      await delay(1800);
+      assert.equal((await api(intakePort,route+"/"+receipt.id,app)).state,"queued");
+      await stop(controller,"SIGKILL");await stop(worker,"SIGKILL");
+      worker=start("worker",target);controller=start("intake",intake);
+      await until(()=>api(intakePort,"/health",admin),"intake recovery");
+      release();
+      await until(async()=>(await api(intakePort,route+"/"+receipt.id,app)).state==="delivered","Pi native chat acknowledgement");
+      await until(()=>observed,"literal update reached the local model");
+      assert.equal((await api(intakePort,route,app,update)).id,receipt.id);
+      assert.equal(turns,2);
+      console.log("PASS live Pi in managed tmux held active context while busy, survived daemon restarts and received one new turn");
+    }finally{release();await fixture.close();}
+  }
   console.log("PASS exact initial argv for four harness fixtures, prompt cleanup, stable PTY after restart, deduplicated retry and exit reconciliation");
 } finally {
   if(session)await api(targetPort,"/sessions/"+session,admin,undefined,"DELETE").catch(()=>{});

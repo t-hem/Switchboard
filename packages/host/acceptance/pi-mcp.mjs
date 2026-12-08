@@ -13,6 +13,23 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sw-pi-mcp-")),
 const token = "fixture-only-attempt-token",
   called = [];
 let turns = 0;
+const deliveryText = "/quit\nSecond line 雪 $(literal)";
+let testingDelivery = false,
+  claims = 0,
+  delivered = false,
+  received = 0;
+app.post("/task-delivery/claim", async (req, reply) => {
+  assert.equal(req.headers.authorization, "Bearer " + token);
+  if (!testingDelivery || claims || !req.body.idle) return reply.code(204).send();
+  claims++;
+  return { id: "fixture-delivery", receipt: "fixture-receipt", content: deliveryText, interrupt: false };
+});
+app.post("/task-delivery/ack", async (req, reply) => {
+  assert.equal(req.headers.authorization, "Bearer " + token);
+  assert.deepEqual(req.body, { id: "fixture-delivery", receipt: "fixture-receipt", outcome: "delivered" });
+  delivered = true;
+  return reply.code(204).send();
+});
 app.post("/task-mcp/:server", async (req, reply) => {
   assert.equal(req.headers.authorization, "Bearer " + token);
   const { id, method, params } = req.body;
@@ -45,7 +62,17 @@ app.post("/task-mcp/:server", async (req, reply) => {
 app.post("/v1/chat/completions", async (req, reply) => {
   assert.equal(req.body.model, "cheap");
   assert.deepEqual(req.body.tools.map((t) => t.function.name).sort(), ["get_task", "report_result"]);
-  const name = ["get_task", "report_result"][turns++];
+  if (testingDelivery) {
+    assert.ok(
+      req.body.messages.some(
+        (m) =>
+          m.content === deliveryText ||
+          (Array.isArray(m.content) && m.content.some((c) => c.text === deliveryText)),
+      ),
+    );
+    received++;
+  }
+  const name = testingDelivery ? undefined : ["get_task", "report_result"][turns++];
   const delta = name
     ? {
         role: "assistant",
@@ -126,6 +153,52 @@ try {
   } finally {
     clearTimeout(timeout);
   }
+  testingDelivery = true;
+  const interactive = configureMcp(
+    path.join(dir, "chat-binding"),
+    "pi",
+    { ...binding, delivery: "pi-v1" },
+    [],
+    config.env,
+  );
+  const chat = spawn(
+    process.env.PI_BIN ?? "pi",
+    [...interactive.args, "--mode", "rpc", "--offline", "--no-approve", "--no-session"],
+    { cwd: dir, env: interactive.env, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  let diagnostic = "";
+  chat.stdout.on("data", (chunk) => {
+    diagnostic += chunk;
+  });
+  chat.stderr.on("data", (chunk) => {
+    diagnostic += chunk;
+  });
+  const closed = new Promise((resolve, reject) => {
+    chat.once("error", reject);
+    chat.once("close", resolve);
+  });
+  try {
+    const until = Date.now() + 18000;
+    while (Date.now() < until && chat.exitCode === null && !(received && delivered))
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(
+      received === 1 && delivered,
+      "Pi delivery claims=" +
+        claims +
+        " model turns=" +
+        received +
+        " ack=" +
+        delivered +
+        " " +
+        diagnostic.slice(-1500),
+    );
+  } finally {
+    chat.kill("SIGTERM");
+    await closed;
+  }
+  console.log(
+    "PASS real Pi received literal chat content, started one inference turn and acknowledged the matching message event",
+  );
   console.log(
     "PASS real Pi selected model, exact tool list, external tool and explicit report using a local model fixture",
   );
