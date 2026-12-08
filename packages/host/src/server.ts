@@ -152,7 +152,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       app.addHook("preClose", async () => dispatcher.stop());
     }
     app.addHook("onClose", async () => { await store.gate.drain(); store.close(); });
-    await registerTaskIntake(app, applications, store);
+    await registerTaskIntake(app, applications, store, launchConfig);
   }
 
   // --- unauthenticated ------------------------------------------------------

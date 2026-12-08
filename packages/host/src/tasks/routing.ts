@@ -8,7 +8,7 @@ export type LaunchOption = { host: string; workspace: string; cwd: string; agent
 export type TaskLaunch = {
   mcpBaseUrl?: string;
   hosts: Record<string, Destination>;
-  applications: Record<string, { defaultProfile: string; integrations?: Integrations; mcpUrls?: string[]; resultTools?: Record<string,string[]>; profiles: Record<string, LaunchOption[]> }>;
+  applications: Record<string, { defaultProfile: string; deliveryCallers?:string[]; allowDeliveryInterrupt?:boolean; integrations?: Integrations; mcpUrls?: string[]; resultTools?: Record<string,string[]>; profiles: Record<string, LaunchOption[]> }>;
 };
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -49,7 +49,9 @@ export function parseLaunch(raw: unknown, applications: Record<string, string>):
     if (app.resultTools !== undefined && !(isObject(app.resultTools) && Object.entries(app.resultTools).every(
       ([server,tools]) => server !== "switchboard" && toolName(server) && Array.isArray(tools) && tools.every(toolName))))
       throw Error("Invalid delegated result tools for " + id);
-    routes[id] = { integrations:parseIntegrations(app.integrations), resultTools:app.resultTools as Record<string,string[]>|undefined, defaultProfile: app.defaultProfile, profiles, mcpUrls: app.mcpUrls as string[] | undefined };
+    if(app.deliveryCallers!==undefined && !(Array.isArray(app.deliveryCallers)&&app.deliveryCallers.every(v=>typeof v==="string"&&Object.hasOwn(applications,v)))) throw Error("Invalid delivery callers for "+id);
+    if(app.allowDeliveryInterrupt!==undefined && typeof app.allowDeliveryInterrupt!=="boolean") throw Error("Invalid delivery interrupt permission for "+id);
+    routes[id] = { deliveryCallers:app.deliveryCallers as string[]|undefined, allowDeliveryInterrupt:app.allowDeliveryInterrupt===true, integrations:parseIntegrations(app.integrations), resultTools:app.resultTools as Record<string,string[]>|undefined, defaultProfile: app.defaultProfile, profiles, mcpUrls: app.mcpUrls as string[] | undefined };
   }
   if (raw.mcpBaseUrl !== undefined && (typeof raw.mcpBaseUrl !== "string" || !/^https?:/.test(raw.mcpBaseUrl)
     || new URL(raw.mcpBaseUrl).origin !== raw.mcpBaseUrl)) throw Error("Expected intake origin for taskLaunch.mcpBaseUrl");

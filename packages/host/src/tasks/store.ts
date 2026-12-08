@@ -1,3 +1,4 @@
+import {Deliveries} from "./deliveries.js";
 import type { Relation } from "./workflow.js";
 import fs from "node:fs";
 import { ResultMcp } from "./result-mcp.js";
@@ -13,6 +14,7 @@ import type { TaskRequest } from "./intake.js";
 export class TaskStore {
   private readonly db: DatabaseSync;
 
+  readonly deliveries:Deliveries;
   readonly mcp: ResultMcp;
   readonly gate: LaunchGate;
 
@@ -43,6 +45,7 @@ export class TaskStore {
     `);
     if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
       this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
+    this.deliveries=new Deliveries(this.db);
     this.mcp = new ResultMcp(this.db, (source,request,link)=>this.accept(source,request,true,link));
     this.gate = new LaunchGate(this.db, key, policy, send);
   }

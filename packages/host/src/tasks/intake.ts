@@ -1,3 +1,5 @@
+import type {Deliveries} from "./deliveries.js";
+import type {TaskLaunch} from "./routing.js";
 import { parseLaunchRequest, type LaunchRequest } from "./launch-request.js";
 import type { FastifyInstance } from "fastify";
 import type { LaunchGate } from "./gate.js";
@@ -15,6 +17,7 @@ export type TaskRequest = {
 export interface TaskRepository {
   accept(source: string, request: TaskRequest): { id: string; created: boolean };
   gate?: LaunchGate;
+  deliveries?: Deliveries;
   lookup(source: string, id: string): unknown;
 }
 
@@ -34,7 +37,7 @@ function isTask(body: unknown): body is TaskRequest {
       && fields.deduplication_key.trim().length > 0 && fields.deduplication_key.length <= 256));
 }
 
-export function registerTaskIntake(app: FastifyInstance, applications: Record<string, string>, store: TaskRepository) {
+export function registerTaskIntake(app: FastifyInstance, applications: Record<string, string>, store: TaskRepository, config?:TaskLaunch) {
   const credentials = Object.entries(applications);
   return app.register(async api => {
     api.decorateRequest("taskSource", "");
@@ -45,7 +48,7 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       req.taskSource = caller[0];
     });
     api.addHook("onSend", async (req, reply, payload) => {
-      if (req.method !== "POST" || !store.gate || typeof payload !== "string") return payload;
+      if (req.routeOptions.url !== "/tasks" || req.method !== "POST" || !store.gate || typeof payload !== "string") return payload;
       const result = JSON.parse(payload);
       const source = req.taskSource;
       const status = reply.statusCode;
@@ -54,6 +57,16 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       if (!req.newTask || status !== 202) store.gate.record(source, result.id ?? null, source ? req.body : null, status, result, reason);
       return payload;
     });
+    const deliveries=store.deliveries;
+    if(deliveries){
+      const route="/tasks/:task/sessions/:session/deliveries";
+      api.post<{Params:{task:string;session:string}}>(route,{bodyLimit:65536},async(req,reply)=>{
+        const delivery=deliveries.enqueue(req.taskSource,req.params,req.body,config);
+        return reply.code(202).send(delivery);
+      });
+      api.get<{Params:{task:string;session:string;id:string}}>(route+"/:id",async(req,reply)=>
+        deliveries.lookup(req.taskSource,req.params,req.params.id)??reply.code(404).send({error:"Unknown delivery"}));
+    }
     api.post("/tasks", { bodyLimit: 65536 }, async (req, reply) => {
       const request = isTask(req.body) ? req.body : parseLaunchRequest(req.body);
       if (!request) return reply.code(400).send({ error: "invalid v1 task envelope" });
