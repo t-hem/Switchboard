@@ -1,3 +1,4 @@
+import {contextTool,readContext} from "./integrations.js";
 import { Approvals, approvalTool, escalationTool, childTool, relatedRequest, type Relation } from "./workflow.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -183,6 +184,7 @@ export class ResultMcp {
       const params = object(body.params) ? body.params : {};
       const name = req.params.name;
       const launch = (JSON.parse(String(row.request)) as TaskRequest).launch;
+      const integrations=config?.applications[String(row.source)]?.integrations;
       const external = launch?.mcpServers?.find((s) => s.name === name);
       if (name !== "switchboard" && (!external || row.status === "completed"))
         return error(-32602, "Server unavailable");
@@ -239,7 +241,12 @@ export class ResultMcp {
               return error(-32603, "Upstream MCP request failed or tool unavailable");
             }
           }
-          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool, escalationTool, childTool] });
+          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool, escalationTool, childTool, ...(integrations?.context?[contextTool]:[])] });
+          if(params.name==="get_task_context" && integrations?.context && row.status!=="completed"){
+            try { const context=await readContext(integrations.context,String(row.id),String(row.attempt),params.arguments);
+              return answer({content:[{type:"text",text:JSON.stringify(context)}],structuredContent:{context}});
+            } catch {return error(-32602,"Invalid query or context endpoint unavailable");}
+          }
           if (params.name === "request_escalation" || params.name === "request_task") {
             if(row.status==="completed") return error(-32602,"Task already completed");
             try {
