@@ -199,3 +199,9 @@ The final isolated verification passed both workspace typechecks and builds, all
 To repeat the integrated rehearsal after building, run `node packages/host/acceptance/task-launch.mjs`. Set `PUPPETEER_MODULE` to a resolvable Puppeteer module and `CHROME_BIN` to the Chromium executable to include the mobile browser. Set `PI_BIN` to the installed Pi CLI entry point to include live Pi with the local model fixture. Worker presence requires the receiving Agent Discord deployment to accept the documented event contract.
 
 Final isolated verification passed both workspace typechecks and builds, all 119 host tests, and the integrated mobile Chromium, tmux and live Pi rehearsal.
+
+### T10 independent clients and draft verification
+
+- [x] Two application bearers submitted distinct jobs and monitoring payloads to the same disposable intake and tmux worker. Concurrent retries produced one task and one PTY per caller, including when both callers used the same key. Cross-application lookup failed, approval blocked escalation, and after approval the parent still occupied capacity and its escalation was held. Both findings survived PTY teardown. Reproduce with the task-launch acceptance script after building.
+- [ ] Persist and recover job-finder's outbound submission in its own repository.
+- [ ] Run a draft stage through the real client and MCP bridge and record both revisions.

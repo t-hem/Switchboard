@@ -66,6 +66,11 @@ const intake = {port:intakePort,token:admin,taskApplications:{fixture:app},taskG
 const profiles=intake.taskLaunch.applications.fixture.profiles;
 profiles.resident=[{...profiles.pi[0],kind:"permanent"}];
 profiles.pi[0].onCompletion="close";
+const clients={jobs:"fixture-jobs-application-token",monitor:"fixture-monitor-application-token"};
+for(const [source,token] of Object.entries(clients)){
+  intake.taskApplications[source]=token;
+  intake.taskLaunch.applications[source]={defaultProfile:"pi",profiles:{pi:profiles.pi}};
+}
 let session;
 try {
   const conf=path.join(dir,"tmux.conf");
@@ -172,6 +177,8 @@ try {
   const completed=await api(intakePort,"/tasks/"+handle.id,app);
   assert.equal(completed.status,"completed");assert.equal(completed.result.findings,"Stage inspected");
   console.log("PASS application POST /sessions with model, label, optional cwd, stable handle, explicit result and scoped stop");
+  const {verifyClients}=await import("./task-clients.mjs");
+  await verifyClients({api,until,intakePort,targetPort,dir,admin,clients});
   if(process.env.PI_BIN){
     const fixture=Fastify();
     const content="/quit\nUpdated context 雪";
