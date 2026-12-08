@@ -3,6 +3,7 @@ import { object } from "./launch-request.js";
 import { shortText, tool, validText } from "./workflow.js";
 
 export type Integrations = {
+  callback?:{url:string;secret:string};
   ownerWebhook?:string;
   context?: {url:string; token:string};
 };
@@ -15,8 +16,13 @@ function endpoint(value:unknown): value is string {
 }
 export function parseIntegrations(raw:unknown):Integrations {
   if(raw===undefined) return {};
-  if(!object(raw) || Object.keys(raw).some(k=>!["context","ownerWebhook"].includes(k))) throw Error("Invalid task integrations");
+  if(!object(raw) || Object.keys(raw).some(k=>!["context","ownerWebhook","callback"].includes(k))) throw Error("Invalid task integrations");
   const result:Integrations={};
+  if(raw.callback!==undefined){
+    if(!object(raw.callback)||!endpoint(raw.callback.url)||!validText(raw.callback.secret)||raw.callback.secret.length<24)
+      throw Error("Invalid callback endpoint or signing secret");
+    result.callback={url:raw.callback.url,secret:raw.callback.secret};
+  }
   if(raw.ownerWebhook!==undefined){
     if(!endpoint(raw.ownerWebhook)) throw Error("Invalid owner webhook");
     result.ownerWebhook=raw.ownerWebhook;

@@ -1,3 +1,4 @@
+import {TaskCallbacks} from "./callbacks.js";
 import {contextTool,readContext,notifyTool,OwnerNotifications} from "./integrations.js";
 import { Approvals, approvalTool, escalationTool, childTool, relatedRequest, type Relation } from "./workflow.js";
 import { createHash } from "node:crypto";
@@ -148,6 +149,9 @@ export class ResultMcp {
   }
 
   register(app: FastifyInstance, config?: TaskLaunch) {
+    const callbacks=new TaskCallbacks(this.db,config);
+    app.addHook("onListen",async()=>callbacks.start());
+    app.addHook("preClose",async()=>callbacks.stop());
     const cleanup = setInterval(() => {
       for (const [key, entry] of this.clients)
         if (!entry.inFlight && Date.now() - entry.lastUse > 600_000) void this.drop(key);
