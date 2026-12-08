@@ -53,3 +53,27 @@ export class Approvals {
     });
   }
 }
+
+export type Relation = { parent:string; attempt:string; kind:"escalation"|"child" };
+const relatedProperties = {
+  instructions: {type:"string",minLength:1,maxLength:16384},
+  context: {type:"object", description:"Investigation findings and handoff details"},
+  key: {type:"string",minLength:1,maxLength:128},
+  profile: {type:"string",pattern:"^[a-zA-Z0-9_-]{1,64}$"}
+};
+export const escalationTool = tool("request_escalation","Submit a follow-up investigation to a configured stronger profile through normal intake. Use a stable key for retries.",relatedProperties,["instructions","context","key","profile"]);
+export function relatedRequest(parent: import("./intake.js").TaskRequest, link:Relation, args:unknown, profiles:Record<string,unknown>) {
+  if(!object(args) || !validText(args.instructions,16384) || !validText(args.key,128) || !object(args.context)
+      || Object.keys(args).some(k=>!Object.hasOwn(relatedProperties,k))
+      || (link.kind==="escalation" && !args.profile)
+      || (args.profile!==undefined && (typeof args.profile!=="string" || !Object.hasOwn(profiles,args.profile))))
+    throw Error("Expected instructions, context, stable key and a configured profile for escalation");
+  const request:import("./intake.js").TaskRequest={
+    version:1, instructions:args.instructions,
+    context:{parentTaskId:link.parent,parentInstructions:parent.instructions,parentContext:parent.context??{},handoff:args.context},
+    deduplication_key:[link.parent,link.attempt,link.kind,args.key].join("/"),
+    ...(typeof args.profile==="string"?{execution:{profile:args.profile}}:{})
+  };
+  if(Buffer.byteLength(JSON.stringify(request))>65536) throw Error("Related task exceeds the intake size limit");
+  return request;
+}

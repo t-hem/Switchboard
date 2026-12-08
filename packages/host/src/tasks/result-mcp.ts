@@ -1,4 +1,4 @@
-import { Approvals, approvalTool } from "./workflow.js";
+import { Approvals, approvalTool, escalationTool, relatedRequest, type Relation } from "./workflow.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance } from "fastify";
@@ -109,7 +109,7 @@ export class ResultMcp {
     return entry?.connection.then((c) => c.close()).catch(() => {});
   }
   readonly approvals: Approvals;
-  constructor(private db: DatabaseSync) {
+  constructor(private db: DatabaseSync, private acceptRelated:(source:string,request:TaskRequest,link:Relation)=>{id:string;created:boolean}) {
     this.approvals = new Approvals(db);
     db.exec(`CREATE TABLE IF NOT EXISTS attempt_tokens(attempt TEXT PRIMARY KEY,hash TEXT UNIQUE NOT NULL);
       CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY, acknowledged INTEGER NOT NULL DEFAULT 0);`);
@@ -239,7 +239,18 @@ export class ResultMcp {
               return error(-32603, "Upstream MCP request failed or tool unavailable");
             }
           }
-          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool] });
+          if (body.method === "tools/list") return answer({ tools: [resultTool, approvalTool, escalationTool] });
+          if (params.name === "request_escalation") {
+            if(row.status==="completed") return error(-32602,"Task already completed");
+            try {
+              const link:Relation={parent:String(row.id),attempt:String(row.attempt),kind:"escalation"};
+              const source=String(row.source);
+              const parent=JSON.parse(String(row.request)) as TaskRequest;
+              const request=relatedRequest(parent,link,params.arguments,config?.applications[source]?.profiles??{});
+              const accepted=this.acceptRelated(source,request,link);
+              return answer({content:[{type:"text",text:accepted.id}],structuredContent:{taskId:accepted.id}});
+            } catch(e){return error(-32602,(e as Error).message);}
+          }
           if (params.name === "request_approval") {
             try {
               const value=this.approvals.request(String(row.id),String(row.attempt),params.arguments);
