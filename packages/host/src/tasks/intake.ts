@@ -1,9 +1,11 @@
+import { parseLaunchRequest, type LaunchRequest } from "./launch-request.js";
 import type { FastifyInstance } from "fastify";
 import type { LaunchGate } from "./gate.js";
 import { bearerToken, tokenMatches } from "../auth.js";
 
 export type TaskRequest = {
   version: 1;
+  launch?: Omit<LaunchRequest,"prompt"|"idempotencyKey">;
   instructions: string;
   execution?: { profile?: string; host?: string; workspace?: string };
   context?: Record<string, unknown>;
@@ -53,8 +55,9 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       return payload;
     });
     api.post("/tasks", { bodyLimit: 65536 }, async (req, reply) => {
-      if (!isTask(req.body)) return reply.code(400).send({ error: "invalid v1 task envelope" });
-      const { id, created } = store.accept(req.taskSource, req.body);
+      const request = isTask(req.body) ? req.body : parseLaunchRequest(req.body);
+      if (!request) return reply.code(400).send({ error: "invalid v1 task envelope" });
+      const { id, created } = store.accept(req.taskSource, request);
       req.newTask = created;
       return reply.code(202).send({ id });
     });

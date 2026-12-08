@@ -1,3 +1,4 @@
+import { redactHeaders } from "./launch-request.js";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -71,7 +72,7 @@ export class TaskStore {
     const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND source=?").get(id, source);
     if (!row) return null;
     return {
-      id, source, request: JSON.parse(String(row.request)), status: row.status, createdAt: row.created_at,
+      id, source, request: redactHeaders(JSON.parse(String(row.request))), status: row.status, createdAt: row.created_at,
       result: row.result === null ? null : JSON.parse(String(row.result)),
       events: this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
       attempts: this.db.prepare("SELECT id,host,session_id FROM task_attempts WHERE task_id=? ORDER BY rowid").all(id),

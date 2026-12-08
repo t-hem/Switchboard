@@ -106,3 +106,9 @@ The controller requires a target that advertises prompt support for the selected
 The target passes an end-of-options marker followed by a single JSON argument with instructions and context. The application intake limit remains 64 KiB. The staging file is private and removed before exec. As with any argv-based CLI, the prompt can be visible to local processes authorized to inspect the agent's command line. Existing operator-created sessions can still use their normal CLI arguments.
 
 Final T5 verification passed both workspace typechecks and builds, all 112 host tests and the isolated task-launch acceptance script. Installed CLI help established the interactive interfaces above. Instrumented child processes verified exact delivery for each name through the real HTTP, SQLite, systemd and tmux path, including multiline text, Unicode, control characters, shell syntax and a 60 KB context. The restart/retry check observed one startup receipt for the surviving session. Model inference and provider authentication were outside this test.
+
+### T6 intake and explicit results
+
+- [x] Normalize the external launch envelope at authenticated task intake, retain v1 compatibility, and redact request headers in operator history and task lookup. A missing cwd selects the configured profile workspace. Requested stage directories must belong to that workspace. Configure exact upstream URLs in the application's mcpUrls array.
+- [ ] Bind the report tool to a durable attempt, expose scoped upstream tools, and wire the session creation and stop paths used by job-finder.
+- [ ] Verify adapters, results, retries, credential isolation and recovery.

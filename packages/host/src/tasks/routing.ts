@@ -4,8 +4,9 @@ import type { TaskRequest } from "./intake.js";
 export type Destination = { url: string; token: string };
 export type LaunchOption = { host: string; workspace: string; cwd: string; agent: string; args?: string[] };
 export type TaskLaunch = {
+  mcpBaseUrl?: string;
   hosts: Record<string, Destination>;
-  applications: Record<string, { defaultProfile: string; profiles: Record<string, LaunchOption[]> }>;
+  applications: Record<string, { defaultProfile: string; mcpUrls?: string[]; profiles: Record<string, LaunchOption[]> }>;
 };
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -41,15 +42,22 @@ export function parseLaunch(raw: unknown, applications: Record<string, string>):
         return { host: option.host, workspace: option.workspace, cwd: option.cwd, agent: option.agent, args: option.args as string[] | undefined };
       });
     }
-    routes[id] = { defaultProfile: app.defaultProfile, profiles };
+    if (app.mcpUrls !== undefined && !(Array.isArray(app.mcpUrls) && app.mcpUrls.every(v => typeof v === "string")))
+      throw Error("Invalid allowed MCP endpoints for " + id);
+    routes[id] = { defaultProfile: app.defaultProfile, profiles, mcpUrls: app.mcpUrls as string[] | undefined };
   }
-  return { hosts, applications: routes };
+  if (raw.mcpBaseUrl !== undefined && (typeof raw.mcpBaseUrl !== "string" || !/^https?:/.test(raw.mcpBaseUrl)
+    || new URL(raw.mcpBaseUrl).origin !== raw.mcpBaseUrl)) throw Error("Expected intake origin for taskLaunch.mcpBaseUrl");
+  return { hosts, applications: routes, mcpBaseUrl: raw.mcpBaseUrl as string | undefined };
 }
 
 export function optionsFor(config: TaskLaunch, source: string, request: TaskRequest) {
   const route = config.applications[source];
   const profile = request.execution?.profile ?? route?.defaultProfile;
   const options = route && profile && Object.hasOwn(route.profiles, profile) ? route.profiles[profile] : [];
-  return (options ?? []).filter(o => (!request.execution?.host || request.execution.host === o.host)
+  const req = request.launch;
+  if (req?.mcpServers?.some(server => !route?.mcpUrls?.includes(server.url))) return [];
+  return (options ?? []).filter(o => !req?.cwd || path.posix.resolve(req.cwd) === path.posix.resolve(o.cwd)
+    || path.posix.resolve(req.cwd).startsWith(path.posix.resolve(o.cwd).replace(/\/$/,"")+"/")).filter(o => (!request.execution?.host || request.execution.host === o.host)
     && (!request.execution?.workspace || request.execution.workspace === o.workspace));
 }

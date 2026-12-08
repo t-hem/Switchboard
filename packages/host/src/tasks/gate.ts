@@ -1,3 +1,4 @@
+import { redactHeaders } from "./launch-request.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { TaskRequest } from "./intake.js";
 import { evaluateJev, jevRequest } from "./jev.js";
@@ -55,7 +56,7 @@ export class LaunchGate {
 
   record(source: string, task: string | null, body: unknown, status: number, reply: unknown, reason: string) {
     const info = this.db.prepare(`INSERT INTO intake_history(at,source,task,request,http_status,reply,reason)
-      VALUES(?,?,?,?,?,?,?)`).run(Date.now(), source || null, task, JSON.stringify(body ?? null), status, JSON.stringify(reply), reason);
+      VALUES(?,?,?,?,?,?,?)`).run(Date.now(), source || null, task, JSON.stringify(redactHeaders(body ?? null)), status, JSON.stringify(reply), reason);
     return Number(info.lastInsertRowid);
   }
 
