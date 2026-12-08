@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { TaskStore } from "../src/tasks/store.js";
+import { defaultPolicy } from "../src/tasks/gate.js";
+import { parseLaunch } from "../src/tasks/routing.js";
+
+const appToken = "fixture-token-for-tests";
+const config = parseLaunch({
+  hosts: { a: { url: "http://alpha", token: "admin" }, b: { url: "http://beta", token: "admin" } },
+  applications: { app: { defaultProfile: "routine", profiles: { routine: ["a","b"].map(host => ({
+    host, agent: "pi", workspace: "demo", cwd: "/tmp/demo", args: ["--model","cheap"],
+  })) } } },
+}, { app: appToken })!;
+
+test("fallback before create, lost acknowledgement and controller restart preserve one attempt", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t4-"));
+  const file = path.join(dir,"tasks.sqlite");
+  let store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 });
+  let creates = 0;
+  let session: { id: string; idempotencyKey: string; status: string } | undefined;
+  const call = async (target: {url: string}, route: string, body?: unknown) => {
+    if (target.url === "http://alpha") throw Error("offline");
+    if (route === "/health") return { sessionBackend: "tmux", agents: [{name:"pi",available:true}] };
+    if (body) {
+      creates++;
+      const request = body as {idempotencyKey: string; extraArgs: string[]};
+      assert.deepEqual(request.extraArgs, ["--model","cheap"]);
+      session = {id:"surviving-pty",status:"running",idempotencyKey:request.idempotencyKey};
+      throw Error("reply lost");
+    }
+    return session ? [session] : [];
+  };
+  try {
+    const task = store.accept("app", {version:1,instructions:"demo"});
+    await Promise.all([store.dispatcher(config,call).tick(),store.dispatcher(config,call).tick()]);
+    assert.equal(store.lookup("app",task.id)?.status,"reconciling");
+    store.close(); store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 });
+    const worker = store.dispatcher(config,call);
+    await worker.tick();
+    const result = store.lookup("app",task.id)!;
+    assert.equal(result.status,"running");
+    assert.equal(result.attempts.length,1);
+    assert.equal(result.attempts[0]?.session_id,"surviving-pty");
+    assert.equal(result.attempts[0]?.host,"b");
+    assert.equal(store.lookup("app",store.accept("app",{version:1,instructions:"again"}).id)?.status,"held");
+    session!.status="exited"; await worker.tick();
+    assert.equal(store.lookup("app",task.id)?.status,"awaiting_result");
+    const denied = store.accept("app",{version:1,instructions:"wrong route",execution:{host:"other"}});
+    await worker.tick();
+    assert.match(String(store.lookup("app",denied.id)?.events.at(-1)?.kind), /No permitted/);
+    const offline = store.accept("app",{version:1,instructions:"offline",execution:{host:"a"}});
+    await worker.tick();
+    assert.match(String(store.lookup("app",offline.id)?.events.at(-1)?.kind), /unavailable/);
+    assert.equal(creates,1);
+  } finally { store.close(); rmSync(dir,{recursive:true,force:true}); }
+});
+
+test("a direct host cannot service a managed PTY and requests cannot supply permissions or argv", async t => {
+  const { default: Fastify } = await import("fastify");
+  const { registerTaskIntake } = await import("../src/tasks/intake.js");
+  const app = Fastify();
+  const store = new TaskStore(":memory:");
+  t.after(async () => { await app.close(); store.close(); });
+  await registerTaskIntake(app, {app:appToken}, store);
+  for (const fields of [{permissions:{write:false}}, {execution:{args:["--unsafe"]}}, {execution:{cwd:"/etc"}}]) {
+    const response = await app.inject({method:"POST",url:"/tasks",headers:{authorization:"Bearer "+appToken},
+      payload:{version:1,instructions:"fixture",...fields}});
+    assert.equal(response.statusCode,400);
+  }
+  const task = store.accept("app",{version:1,instructions:"fixture"});
+  await store.dispatcher(config,async (_target,route) => {
+    assert.equal(route,"/health");
+    return {sessionBackend:"direct",agents:[{name:"pi",available:true}]};
+  }).tick();
+  assert.equal(store.lookup("app",task.id)?.status,"held");
+  assert.equal(store.lookup("app",task.id)?.attempts.length,0);
+});

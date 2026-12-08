@@ -1,0 +1,86 @@
+// Real task intake, target daemon and tmux owner, all in disposable state.
+import { WebSocket } from "ws";
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "switchboard-t4-"));
+const daemon = path.resolve("packages/host/dist/index.js");
+const owner = "sw-t4-" + process.pid, socket = path.join(dir,"tmux.sock");
+const admin = "disposable-host-admin", app = "disposable-application-token";
+async function port() {
+  const server = net.createServer(); server.listen(0,"127.0.0.1"); await once(server,"listening");
+  const number = server.address().port; await new Promise(resolve => server.close(resolve)); return number;
+}
+const targetPort = await port();
+let intakePort = await port(); while (intakePort === targetPort) intakePort = await port();
+const origin = p => "http://127.0.0.1:" + p;
+const children = new Set();
+function start(name,config) {
+  const cwd = path.join(dir,name); fs.mkdirSync(cwd,{recursive:true});
+  fs.writeFileSync(path.join(cwd,"host.json"),JSON.stringify(config));
+  fs.writeFileSync(path.join(cwd,"agents.json"),JSON.stringify({updatedAt:1,agents:{fixture:{cmd:process.execPath,args:[path.resolve("packages/host/acceptance/fixtures/tmux-agent.mjs")]}}}));
+  const child = spawn(process.execPath,[daemon],{env:{...process.env,SWITCHBOARD_DIR:cwd},stdio:"ignore"});
+  children.add(child); child.once("exit",()=>children.delete(child)); return child;
+}
+async function stop(child,signal="SIGTERM") {
+  if (!children.has(child)) return;
+  const done = once(child,"exit"); child.kill(signal); await done;
+}
+async function until(fn,label) {
+  for(let i=0;i<200;i++){try{const result=await fn();if(result)return result;}catch{}await delay(100);}
+  throw Error("Timeout: "+label);
+}
+async function api(port,route,token,body,method) {
+  const r = await fetch(origin(port)+route,{method:method??(body?"POST":"GET"),headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
+  if(!r.ok) throw Error("HTTP "+r.status); return r.status===204?null:r.json();
+}
+const target = {port:targetPort, token:admin, sessionBackend:"tmux", tmux:{socketPath:socket,ownerId:owner}};
+const intake = {port:intakePort,token:admin,taskApplications:{fixture:app},taskLaunch:{
+  hosts:{target:{url:origin(targetPort),token:admin}},applications:{fixture:{defaultProfile:"cheap",
+    profiles:{cheap:[{host:"target",workspace:"fixture",cwd:dir,agent:"fixture"}]}}}}};
+let session;
+try {
+  const conf=path.join(dir,"tmux.conf");
+  fs.writeFileSync(conf,`set -g exit-empty off\nset -g remain-on-exit on\nset -g @switchboard-owner ${owner}\n`);
+  execFileSync("systemd-run",["--user","--unit="+owner,"--property=Type=exec","--","/usr/bin/tmux","-D","-S",socket,"-f",conf]);
+  await until(()=>fs.existsSync(socket),"private owner"); fs.chmodSync(socket,0o600);
+  let worker=start("worker",target), controller=start("intake",intake);
+  await until(()=>api(targetPort,"/health",admin),"target");
+  await until(()=>api(intakePort,"/health",admin),"intake");
+  const body={version:1,instructions:"fixture",deduplication_key:"fixture-retry",execution:{workspace:"fixture"}};
+  const {id}=await api(intakePort,"/tasks",app,body);
+  const lookup=()=>api(intakePort,"/tasks/"+id,app);
+  const linked=await until(async()=>{const t=await lookup();return t.status==="running"&&t;},"linked running session");
+  session=linked.attempts[0].session_id;
+  const original=await api(targetPort,"/sessions/"+session,admin);
+  await stop(controller,"SIGKILL"); await stop(worker,"SIGKILL");
+  worker=start("worker",target); controller=start("intake",intake);
+  await until(()=>api(targetPort,"/health",admin),"restarted target");
+  await until(()=>api(intakePort,"/health",admin),"restarted intake");
+  assert.equal((await api(intakePort,"/tasks",app,body)).id,id);
+  assert.equal((await api(targetPort,"/sessions/"+session,admin)).pid,original.pid);
+  const stream = new WebSocket(`ws://127.0.0.1:${targetPort}/sessions/${session}/stream?token=${admin}&clientId=t4-fixture`);
+  let output = "";
+  stream.on("message", (data,binary) => { if (binary) output += data.toString(); });
+  try {
+    await once(stream,"open");
+    await until(() => output.includes("tick"), "reattached terminal output");
+    stream.send(JSON.stringify({type:"input",data:"q"}));
+    await until(async()=>(await lookup()).status==="awaiting_result","reconciled exit after both restarts");
+    assert.equal((await api(targetPort,"/sessions/"+session,admin)).exitCode,23);
+  } finally { stream.close(); }
+  assert.equal((await lookup()).attempts.length,1);
+  assert.equal((await api(targetPort,"/sessions",admin)).length,1);
+  console.log("PASS task launch, stable PTY after both daemons restart, deduplicated retry and exit reconciliation");
+} finally {
+  if(session)await api(targetPort,"/sessions/"+session,admin,undefined,"DELETE").catch(()=>{});
+  for(const child of [...children])await stop(child);
+  execFileSync("systemctl",["--user","stop",owner],{stdio:"ignore"});
+  fs.rmSync(dir,{recursive:true,force:true});
+}

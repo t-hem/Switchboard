@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { SessionError } from "../sessions.js";
 import type { TaskRequest } from "./intake.js";
 import { optionsFor, type Destination, type LaunchOption, type TaskLaunch } from "./routing.js";
 
@@ -21,7 +22,14 @@ async function hostRequest(target: Destination, route: string, body?: unknown) {
     method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + target.token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000), redirect: "error",
   });
-  if (!response.ok) throw Error("Host returned HTTP " + response.status);
+  if (!response.ok) {
+    const message = "Host returned HTTP " + response.status;
+    if (body && [400, 401, 403, 409].includes(response.status)) {
+      // The Switchboard session route rejects auth, backend and launch inputs before spawn.
+      throw new SessionError(message, response.status);
+    }
+    throw Error(message);
+  }
   return response.json();
 }
 
@@ -89,7 +97,7 @@ export class TaskDispatcher {
     this.transaction(() => {
       const attempt = this.db.prepare("SELECT session_id FROM task_attempts WHERE id=?").get(key);
       if (!attempt || (attempt.session_id && attempt.session_id !== session.id)) throw Error("Session identity changed");
-      this.db.prepare("UPDATE task_attempts SET session_id=? WHERE id=?").run(session.id, key);
+      if (!attempt.session_id) this.db.prepare("UPDATE task_attempts SET session_id=? WHERE id=?").run(session.id, key);
       const status = session.recovery ? "reconciling" : session.status === "running" ? "running" : "awaiting_result";
       if (!this.db.prepare("UPDATE tasks SET status=? WHERE id=? AND status IN ('launching','running','reconciling') AND status<>?").run(status, task, status).changes) return;
       if (status === "awaiting_result") this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
@@ -138,12 +146,22 @@ export class TaskDispatcher {
         } catch { reason = "Configured launch host unavailable"; continue; }
         if (this.stopped) return;
         const key = this.claim(task, option, target.url);
-        if (key) {
-          try {
-            const session = await this.call(target, "/sessions", { agent: option.agent, cwd: option.cwd,
-              requiredBackend: "tmux", extraArgs: option.args ?? [], label: String(row.source) + " · " + task, idempotencyKey: key });
-            this.observe(task, key, session);
-          } catch { this.uncertain(task); }
+        if (!key) {
+          this.expire();
+          break;
+        }
+        try {
+          const session = await this.call(target, "/sessions", { agent: option.agent, cwd: option.cwd,
+            requiredBackend: "tmux", extraArgs: option.args ?? [], label: String(row.source) + " · " + task, idempotencyKey: key });
+          this.observe(task, key, session);
+        } catch (error) {
+          if (error instanceof SessionError) {
+            this.transaction(() => {
+              this.db.prepare("UPDATE tasks SET status='held' WHERE id=?").run(task);
+              this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
+              this.event(task, "Launch rejected by " + option.host + ": " + error.message);
+            });
+          } else this.uncertain(task);
         }
         break;
       }

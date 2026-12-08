@@ -1,6 +1,6 @@
 # Generic task intake for Switchboard
 
-**Resume here** — T4, consume a valid launch reservation and link the managed session. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation. The current host exposes POST /sessions.
+**Resume here** — T5, deliver the initial instructions and context to the selected harness. Complete the independent job-finder extraction before migrating its adapter in T10. This document records the proposed implementation. The current host exposes POST /sessions.
 
 ## Ownership and first contract
 
@@ -26,7 +26,7 @@ Commit each checked step with its verification result here. Keep Resume here cur
 - [x] T1. Put the versioned schema, examples and contract tests together. Require meaningful instructions, bound request size, and accept arbitrary JSON object keys inside context. Authenticate the application and authorize lookup by owner. Test missing fields, unsupported versions, both fixture clients and a new context field accepted without a server change.
 - [x] T2. Add a durable task store with task ID, caller identity, request, status, attempt/session links, events and result. Record acceptance before dispatch. Scope deduplication keys to the caller, return the existing task for identical retries and report a conflict for incompatible reuse. Test concurrent requests, process restart, and two callers using the same key.
 - [x] T3. Gate every launch, including child tasks and escalation. Atomically reserve capacity, check relevant existing work, enforce configured concurrency, deadlines and cooldowns. Put the proposed JEV decision immediately before provisioning and record its reason. If a required gate is unavailable, leave the task pending with a visible reason. Set operational thresholds with the owner before enabling automated dispatch. Advertise token limits only for profiles where consumption can be measured and bounded.
-- [ ] T4. Resolve requested host, profile and workspace against server-owned allowlists. Use configured low-cost defaults and permitted fallback profiles. Persist a stable attempt key before invoking POST /sessions. Reconcile ambiguous create outcomes against the selected host before retry or fallback. Test crashes around creation, host unavailability and persistent tmux reattachment. Reject requested permission restrictions that the chosen runtime cannot enforce.
+- [x] T4. Resolve requested host, profile and workspace against server-owned allowlists. Use configured low-cost defaults and permitted fallback profiles. Persist a stable attempt key before invoking POST /sessions. Reconcile ambiguous create outcomes against the selected host before retry or fallback. Test crashes around creation, host unavailability and persistent tmux reattachment. Reject requested permission restrictions that the chosen runtime cannot enforce.
 - [ ] T5. Add initial prompt delivery per supported harness. Serialize instructions and structured context, use literal argv or a private prompt file when supported, and use a harness-confirmed ready point for interactive input. Test multiline text, quotes, control characters, Unicode and large context. Record a capability matrix for Codex, Claude Code, Vibe and Pi. Expose unsupported combinations before launch.
 - [ ] T6. Add a session-scoped MCP report_result tool. Authenticate the attempt server-side. Atomically persist findings and artifact references, returning the same acknowledgement on repeat delivery. Keep results after the PTY closes. Record a session exit without a result as an unresolved attempt. Test stale attempts, terminal exit, repeat reports and cross-caller access.
 - [ ] T7. Add request_approval, request_escalation, request_task, get_task_context and notify_owner in individual checkpoints. Persist approval decisions and paused status. Carry context and parent linkage into gated escalation and child requests. Restrict context fetches to the requesting app's configured integration. Keep Discord webhook credentials server-side. For callbacks use preconfigured destinations, signed event IDs and bounded retries, retaining polling as a recovery path.
@@ -59,6 +59,28 @@ Development branch t4-managed-launch uses the sibling Switchboard-t4 worktree. B
 
 - [x] Add optional v1 execution preferences (profile, host and workspace IDs) and parse host-owned per-application routes. Each profile lists permitted candidates in cost/preference order. Credentials, cwd, agent and argv come from host.json. Permission fields and raw caller launch options fail validation.
 - [x] Consume reservations and persist attempt identity before calling the selected host. Reconcile attempts after interruption.
-- [ ] Exercise fallback, ambiguous creation, concurrency and real tmux recovery with disposable services.
+- [x] Exercise fallback, ambiguous creation, concurrency and real tmux recovery with disposable services.
 
 The dispatcher starts after the intake host binds its listener. Without taskLaunch, the existing gate-only mode remains available. Each authorized task claims a SQLite attempt before sending one create request. Its slot stays occupied while the child runs or its outcome is uncertain. Recovery uses only the recorded host origin and attempt key. Exit releases capacity and moves the task to awaiting_result. A transport failure after dispatch never triggers an automatic second create. Both workspace builds/typechecks and the existing 107 tests passed in the isolated worktree.
+
+Example intake-host configuration fragment. The application ID must also exist in taskApplications. Use the actual target host admin token in the operator-local configuration. The target owns the named agents.json entry and its filesystem.
+
+~~~json
+{
+  "taskLaunch": {
+    "hosts": { "worker": { "url": "http://worker:7777", "token": "<target host admin token>" } },
+    "applications": {
+      "job-finder": {
+        "defaultProfile": "routine",
+        "profiles": {
+          "routine": [
+            { "host": "worker", "workspace": "drafts", "cwd": "/projects/drafts", "agent": "pi" }
+          ]
+        }
+      }
+    }
+  }
+}
+~~~
+
+T4 verification passed both workspace builds and typechecks, all 109 unit tests, and the disposable Linux acceptance run. To repeat after building, run `node packages/host/acceptance/task-launch.mjs` from the worktree root. Unit fixtures covered a lost create acknowledgement and unavailable or disallowed hosts. In the real test, both the controller and target were killed and restarted. A retried task retained one attempt, session ID and PID. The test waited for terminal output after WebSocket reattachment, sent a quit key, and verified exit code 23 and task status awaiting_result. The fixture used its own tmux owner, ports and data directories.
