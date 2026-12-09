@@ -1,0 +1,9 @@
+# Follow-up delivery experiments
+
+These are feasibility tests for delivering a second message to the interactive agent already open in a managed tmux pane. Switchboard’s existing HTTP delivery adapter still supports Pi. Each experiment uses a disposable workspace and a private tmux socket. Distinct first and second markers in one model request establish conversation continuity. A marker merely appearing in an editor does not establish submission.
+
+## Claude Code 2.1.340
+
+- [x] Tested Anthropic’s channel protocol with a disposable stdio MCP server advertising `capabilities.experimental["claude/channel"] = {}`. Started the interactive CLI with `--strict-mcp-config --mcp-config <fixture.json> --dangerously-load-development-channels server:proof`. With a local Anthropic-compatible model endpoint and fixture API key, Claude reported that channels were unavailable and ignored the development flag. Native channel delivery remains unverified on the user's account. Anthropic documents account and organization prerequisites and a preview allowlist. [Channels reference](https://code.claude.com/docs/en/channels-reference)
+- [x] Verified a terminal fallback. At a visibly idle, empty chat editor, pasted the first marker with tmux and submitted it. After the reply, repeated with a different marker. The local model endpoint received both markers together on the second turn. The original pane displayed both assistant replies.
+- Reproduction: load literal UTF-8 text into a private named tmux buffer via stdin, paste it with `tmux -S SOCKET paste-buffer -p -d -b BUFFER -t PANE`, let the TUI process the paste, then submit with `tmux -S SOCKET send-keys -t PANE Enter`. The fixture used a 300 ms delay and simple single-line messages. This demonstrates the happy path. A fixed delay cannot establish readiness for unattended delivery. In particular, Enter can confirm a permission dialog, and a successful paste is insufficient evidence for a delivered receipt.
