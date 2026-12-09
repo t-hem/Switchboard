@@ -1,4 +1,4 @@
-import {ManagedPresence} from "./tasks/presence.js";
+import { ManagedExits } from "./tasks/managed-exits.js";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -17,8 +17,9 @@ async function main(): Promise<void> {
   const { config, created } = loadHostConfig();
   const registry = AgentRegistry.load(config);
   const ledger = SessionLedger.loadAndReconcile();
-  const presence=config.sessionBackend==="tmux" ? new ManagedPresence(path.join(configDir(),"presence.sqlite"),config.agentDiscordPresence,config.hostLabel):undefined;
-  const sessions = new SessionManager(config, registry, ledger, undefined, presence && (session=>presence.observe(session)));
+  // Reuse the deployed database filename so older exit records remain available.
+  const exits = config.sessionBackend === "tmux" ? new ManagedExits(path.join(configDir(),"presence.sqlite")) : undefined;
+  const sessions = new SessionManager(config, registry, ledger, undefined, exits && (session => exits.record(session)));
   const claims = new ClaimRegistry();
 
   const app = await buildServer({
@@ -27,11 +28,11 @@ async function main(): Promise<void> {
     sessions,
     ledger,
     claims,
-    presence,
+    exits,
     version: pkg.version,
   });
 
-  if(presence){ app.addHook("onListen",async()=>presence.start());app.addHook("onClose",async()=>presence.close()); }
+  if (exits) app.addHook("onClose", async () => exits.close());
   await app.listen({ port: config.port, host: "0.0.0.0" });
 
   // Typing-stall diagnostics: one stdout line whenever the main thread is

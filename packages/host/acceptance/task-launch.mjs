@@ -59,13 +59,7 @@ async function api(port,route,token,body,method) {
   const r = await fetch(origin(port)+route,{method:method??(body?"POST":"GET"),headers:{...headers,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
   if(!r.ok) throw Object.assign(Error("HTTP "+r.status),{status:r.status,body:await r.json()}); return r.status===204?null:r.json();
 }
-const presence=Fastify(),events=[];
-presence.post("/presence",async(req,reply)=>{
-  assert.equal(req.headers.authorization,"Bearer fixture-presence");
-  events.push(req.body);return reply.code(204).send();
-});
-const presenceUrl=await presence.listen({port:0,host:"127.0.0.1"});
-const target = {taskIntakeKey:intakeKey,agentDiscordPresence:{url:presenceUrl+"/presence",token:"fixture-presence"},port:targetPort, token:admin, sessionBackend:"tmux", tmux:{socketPath:socket,ownerId:owner}};
+const target = {taskIntakeKey:intakeKey,port:targetPort, token:admin, sessionBackend:"tmux", tmux:{socketPath:socket,ownerId:owner}};
 const intake = {taskIntakeKey:intakeKey,port:intakePort,token:admin,taskApplications:{fixture:app},taskGate:{cooldownMs:0},taskLaunch:{
   hosts:{target:{url:origin(targetPort),token:admin}},applications:{fixture:{defaultProfile:"pi",
     profiles:Object.fromEntries(names.map(agent=>[agent,[{host:"target",workspace:"fixture",cwd:dir,agent}]]))}}}};
@@ -112,15 +106,12 @@ try {
   await until(()=>fs.existsSync(path.join(dir,"argv-pi.jsonl")), "Pi fixture startup");
   verifyPrompt("pi");
   assert.deepEqual(original.managed,{source:"fixture",taskId:id,kind:"permanent"});
-  const transitions=()=>events.filter(e=>e.sessionId===session).map(e=>e.event);
-  await until(()=>transitions().includes("register"),"presence registration");
   await assert.rejects(api(intakePort,"/operator/tasks",app));
   await assert.rejects(api(intakePort,"/operator/task-routes/fixture",admin,{host:"unknown"},"PUT"));
   if(process.env.PUPPETEER_MODULE){
     const {verifyTaskViews}=await import("../../web/acceptance/task-views.mjs");
     await verifyTaskViews({intake:origin(intakePort),worker:origin(targetPort),token:admin,taskId:id,
       setHost:()=>until(async()=>(await api(intakePort,"/operator/task-routes",admin))[0].selectedHost==="target","persisted UI selection")});
-    assert.deepEqual(transitions(),["register"]);
     console.log("PASS mobile application groups, worker selection, history, terminal link and browser detach");
   }
   await stop(controller,"SIGKILL"); await stop(worker,"SIGKILL");
@@ -139,8 +130,6 @@ try {
     await until(async()=>(await lookup()).status==="awaiting_result","reconciled exit after both restarts");
     assert.equal((await api(targetPort,"/sessions/"+session,admin)).exitCode,23);
   } finally { stream.close(); }
-  await until(()=>transitions().includes("disconnect"),"presence disconnect");
-  assert.deepEqual(transitions(),["register","disconnect"]);
   assert.equal((await lookup()).attempts.length,1);
   assert.equal((await api(targetPort,"/sessions",admin)).length,names.length);
   verifyPrompt("pi");
@@ -179,7 +168,7 @@ try {
   assert.equal(detail.attempts[0].onCompletion,"close");
   await until(async()=>!(await api(targetPort,"/sessions",admin)).some(s=>s.id===stageId),"automatic completion teardown");
   await api(intakePort,"/sessions/"+handle.id,app,undefined,"DELETE");
-  console.log("PASS ordered managed presence across restart and automatic PTY close on completion");
+  console.log("PASS automatic PTY close on completion");
   const completed=await api(intakePort,"/tasks/"+handle.id,app);
   assert.equal(completed.status,"completed");assert.equal(completed.result.findings,"Stage inspected");
   console.log("PASS application POST /sessions with model, label, optional cwd, stable handle, explicit result and scoped stop");
@@ -238,7 +227,7 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
   }
   // The worker has no taskApplications or taskLaunch configuration.
   const genericBody = {id:"local-fixture-1",source:"new-client", harness:"codex", model:"fixture/cheap",
-    mcpServers:[{name:"fixture", transport:"http", url:presenceUrl+"/mcp"}], idempotencyKey:"generic-retry"};
+    mcpServers:[{name:"fixture", transport:"http", url:origin(intakePort)+"/fixture-mcp"}], idempotencyKey:"generic-retry"};
   const submit = async (status) => {
     const response = await fetch(origin(targetPort)+"/tasks", {method:"POST",
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+intakeKey}, body:JSON.stringify(genericBody)});
@@ -264,6 +253,5 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
   if(session)await api(targetPort,"/sessions/"+session,admin,undefined,"DELETE").catch(()=>{});
   for(const child of [...children])await stop(child);
   execFileSync("systemctl",["--user","stop",owner],{stdio:"ignore"});
-  await presence.close();
   fs.rmSync(dir,{recursive:true,force:true});
 }

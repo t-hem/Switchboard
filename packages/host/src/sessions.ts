@@ -94,7 +94,7 @@ export class SessionManager {
     private readonly registry: AgentRegistry,
     private readonly ledger: SessionLedger,
     private readonly backend: SessionBackend = createSessionBackend(hostConfig, configDir()),
-    private readonly presence?: (session:Session)=>void,
+    private readonly recordExit?: (session:Session)=>void,
   ) {
     for (const { session, handle } of backend.recover?.() ?? []) this.#register(session, handle);
   }
@@ -218,7 +218,6 @@ export class SessionManager {
     session.pid = child.pid;
 
     this.#register(session, child);
-    this.presence?.(session);
     console.log(`[session ${id}] spawned ${opts.agent} (pid ${child.pid}) in ${cwd}`);
     return session;
   }
@@ -234,10 +233,7 @@ export class SessionManager {
       display: null,
     };
     this.#sessions.set(id, runtime);
-    if(this.presence && session.managed){
-      if(session.status==="exited")this.presence(session);
-      else child.onConfirmedLive?.(()=>this.presence?.(session));
-    }
+    if (session.status === "exited") this.recordExit?.(session);
     if (!this.backend.persistent) this.ledger.add({ id, pid: child.pid, agent: session.agent, cwd: session.cwd, startedAt: session.createdAt });
 
     child.onData((data) => {
@@ -261,7 +257,7 @@ export class SessionManager {
       // process that refuses to die stays on record and is reported as an orphan.
       if (!this.backend.persistent) this.ledger.remove(id);
       this.backend.save?.(session);
-      this.presence?.(session);
+      this.recordExit?.(session);
       for (const sub of runtime.subscribers) {
         try {
           sub.onExit(exitCode);

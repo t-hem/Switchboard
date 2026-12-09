@@ -358,7 +358,6 @@ export class LinuxTmuxBackend implements SessionBackend {
         } else {
           if (pane.dead) throw new Error("Main process exited; descendants remain in the workload scope");
           delete entry.session.recovery;
-          handle.confirmLive();
           if (this.options.attach !== false) handle.connect();
         }
       } catch (err) {
@@ -395,9 +394,6 @@ class TmuxHandle implements SessionHandle {
   #data = new Set<(data: Buffer) => void>();
   #exit = new Set<(code: number | null) => void>();
   #exitSent = false;
-  #confirmed?:()=>void;
-  onConfirmedLive(callback:()=>void){ this.#confirmed=callback; }
-  confirmLive(){ this.#confirmed?.(); this.#confirmed=undefined; }
   constructor(readonly entry: RecoveryEntry, readonly socket: string, readonly signal: (force: boolean) => void) {}
   get pid(): number { return this.entry.session.pid; }
   onData(callback: (bytes: Buffer) => void): void { this.#data.add(callback); }

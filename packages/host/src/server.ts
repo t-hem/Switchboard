@@ -57,7 +57,7 @@ export type ServerDeps = {
   sessions: SessionManager;
   ledger: SessionLedger;
   claims: ClaimRegistry;
-  presence?:import("./tasks/presence.js").ManagedPresence;
+  exits?:import("./tasks/managed-exits.js").ManagedExits;
   version: string;
 };
 
@@ -468,7 +468,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         gate.detail(Number(req.params.id)) ?? reply.code(404).send({ error: "unknown request" }));
     }
 
-    api.get<{Params:{attempt:string}}>("/managed-exits/:attempt",async(req,reply)=>deps.presence?.exit(req.params.attempt)??reply.code(404).send({error:"No confirmed exit"}));
+    api.get<{Params:{attempt:string}}>("/managed-exits/:attempt",async(req,reply)=>deps.exits?.exit(req.params.attempt)??reply.code(404).send({error:"No confirmed exit"}));
     api.get("/sessions", async (): Promise<Session[]> => deps.sessions.list());
 
     api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply) => {

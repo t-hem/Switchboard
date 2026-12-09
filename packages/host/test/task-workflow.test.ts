@@ -16,16 +16,10 @@ test("shared tools preserve approval decisions, gated lineage and application-sp
     file = path.join(temp, "tasks.sqlite");
   const app = Fastify(),
     fixture = Fastify();
-  let store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 }),
-    notifyCount = 0;
+  let store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 });
   fixture.post("/context", async (req) => {
     assert.equal(req.headers.authorization, "Bearer local-key");
     return req.body;
-  });
-  fixture.post("/owner", async (req) => {
-    notifyCount++;
-    assert.deepEqual(req.body, { content: "check this", allowed_mentions: { parse: [] } });
-    return {};
   });
   const url = await fixture.listen({ port: 0, host: "127.0.0.1" });
   const option = { host: "w", cwd: temp, workspace: "ws", agent: "pi" };
@@ -39,7 +33,6 @@ test("shared tools preserve approval decisions, gated lineage and application-sp
           profiles: { cheap: [option], strong: [option] },
           integrations: {
             context: { url: url + "/context", token: "local-key" },
-            ownerWebhook: url + "/owner",
           },
         },
       },
@@ -108,16 +101,12 @@ test("shared tools preserve approval decisions, gated lineage and application-sp
     const context = (await call("get_task_context", { query: "next" })).result.structuredContent.context;
     assert.deepEqual(context, { taskId: id, attemptId: key, query: "next" });
     assert.ok((await call("get_task_context", { url, query: "next" })).error);
-    const notification = { key: "owner-1", message: "check this" };
-    for (let i = 0; i < 2; i++)
-      assert.equal((await call("notify_owner", notification)).result.structuredContent.state, "sent");
-    assert.equal(notifyCount, 1);
+    assert.ok((await call("notify_owner",{})).error);
     const question = { question: "Continue?" };
     const approval = (await call("request_approval", question)).result.structuredContent.id;
     await worker.tick();
     assert.equal(store.lookup("app", id)?.status, "paused");
     assert.ok((await call("report_result", { findings: "premature" })).error);
-    assert.ok((await call("notify_owner", notification)).error);
     running = false;
     await worker.tick();
     assert.equal(store.lookup("app", id)?.status, "paused");

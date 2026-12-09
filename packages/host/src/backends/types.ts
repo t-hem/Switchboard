@@ -14,7 +14,6 @@ export type SpawnRequest = {
 export interface SessionHandle {
   readonly pid: number;
   onData(callback: (bytes: Buffer) => void): void;
-  onConfirmedLive?(callback:()=>void):void;
   onExit(callback: (exitCode: number | null) => void): void;
   write(data: string): void;
   resize(cols: number, rows: number): void;

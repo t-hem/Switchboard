@@ -1,5 +1,5 @@
 import { TaskCallbacks } from "./callbacks.js";
-import { contextTool, readContext, notifyTool, OwnerNotifications } from "./integrations.js";
+import { contextTool, readContext } from "./integrations.js";
 import {
   Approvals,
   approvalTool,
@@ -47,7 +47,6 @@ export function sharedTools(integrations?: import("./integrations.js").Integrati
     approvalTool,
     escalationTool,
     childTool,
-    ...(integrations?.ownerWebhook ? [notifyTool] : []),
     ...(integrations?.context ? [contextTool] : []),
   ];
 }
@@ -129,7 +128,6 @@ export class ResultMcp {
     this.clients.delete(key);
     return entry?.connection.then((c) => c.close()).catch(() => {});
   }
-  private notifications: OwnerNotifications;
   readonly approvals: Approvals;
   constructor(
     private db: DatabaseSync,
@@ -139,7 +137,6 @@ export class ResultMcp {
       link: Relation,
     ) => Promise<{ id: string; created: boolean }>,
   ) {
-    this.notifications = new OwnerNotifications(db);
     this.approvals = new Approvals(db);
     db.exec(`CREATE TABLE IF NOT EXISTS attempt_tokens(attempt TEXT PRIMARY KEY,hash TEXT UNIQUE NOT NULL);
       CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY, acknowledged INTEGER NOT NULL DEFAULT 0);`);
@@ -296,22 +293,6 @@ export class ResultMcp {
               .get(row.attempt!, params.arguments.id);
             if (!message) return error(-32602, "Delivery unavailable");
             return answer({content:[{type:"text",text:String(message.content)}]});
-          }
-          if (params.name === "notify_owner" && integrations?.ownerWebhook && row.status !== "completed") {
-            try {
-              const value = await this.notifications.send(
-                integrations.ownerWebhook,
-                String(row.attempt),
-                params.arguments,
-              );
-              return answer({
-                content: [{ type: "text", text: value.state }],
-                structuredContent: value,
-                isError: value.state !== "sent",
-              });
-            } catch {
-              return error(-32602, "Invalid notification or key conflict");
-            }
           }
           if (params.name === "get_task_context" && integrations?.context && row.status !== "completed") {
             try {
