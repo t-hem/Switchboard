@@ -1,3 +1,4 @@
+import { isDeliveryAdapter, deliveryAdapters } from "./adapters.js";
 import { randomUUID, createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance } from "fastify";
@@ -9,6 +10,7 @@ import type { TaskLaunch } from "./routing.js";
 type Target = { task: string; session: string };
 const reject = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 const view = "id,task,attempt,session,mode,state,reason,created";
+const adaptersSql = deliveryAdapters.map(name=>`'${name}'`).join(",");
 const closed = "('completed','cancelled','held','awaiting_result')";
 export class Deliveries {
   constructor(private db: DatabaseSync) {
@@ -20,12 +22,13 @@ export class Deliveries {
       CREATE INDEX IF NOT EXISTS deliveries_pending ON deliveries(attempt,state);
       CREATE TRIGGER IF NOT EXISTS delivery_slot_released AFTER UPDATE OF expires ON launch_slots WHEN OLD.expires=-1 AND NEW.expires=0
       BEGIN UPDATE deliveries SET state='failed',reason='Session exited before delivery' WHERE task=NEW.task AND state='queued'; END;
-      CREATE TRIGGER IF NOT EXISTS delivery_approval_decision AFTER UPDATE OF decision ON task_approvals WHEN NEW.decision IN ('approved','denied') AND OLD.decision IS NULL
+      DROP TRIGGER IF EXISTS delivery_approval_decision;
+      CREATE TRIGGER delivery_approval_decision AFTER UPDATE OF decision ON task_approvals WHEN NEW.decision IN ('approved','denied') AND OLD.decision IS NULL
       BEGIN INSERT INTO deliveries(id,task,attempt,session,caller,retry_key,content,mode,interrupt,state,created)
         SELECT lower(hex(randomblob(16))),t.id,a.id,a.session_id,t.source,'approval:'||NEW.id,
         'Operator decision: '||NEW.decision||char(10)||'Approval question: '||NEW.question,'immediate',0,'queued',NEW.decided
         FROM tasks t JOIN task_attempts a ON a.task_id=t.id JOIN launch_slots s ON s.task=t.id
-        WHERE a.id=NEW.attempt AND a.session_id IS NOT NULL AND s.expires=-1 AND json_extract(a.plan,'$.delivery')='pi-v1'; END;
+        WHERE a.id=NEW.attempt AND a.session_id IS NOT NULL AND s.expires=-1 AND json_extract(a.plan,'$.delivery') IN (${adaptersSql}); END;
       CREATE TRIGGER IF NOT EXISTS delivery_task_closed AFTER UPDATE OF status ON tasks WHEN NEW.status IN ${closed}
       BEGIN UPDATE deliveries SET state='failed',reason='Task closed before delivery' WHERE task=NEW.id AND state='queued'; END;
       CREATE TRIGGER IF NOT EXISTS delivery_attempt_changed AFTER INSERT ON task_attempts
@@ -77,8 +80,10 @@ export class Deliveries {
       if (row.id !== current?.id || row.expires !== -1) reason = "Session no longer active";
       else if (!["running", "reconciling", "paused", "launching"].includes(String(row.status)))
         reason = "Task closed before delivery";
-      else if (JSON.parse(String(row.plan ?? "null"))?.delivery !== "pi-v1")
+      else if (!isDeliveryAdapter(JSON.parse(String(row.plan ?? "null"))?.delivery))
         reason = "Session has no supported chat delivery adapter";
+      else if (interrupt && JSON.parse(String(row.plan)).delivery !== "pi-v1")
+        reason = "Harness does not support interruption";
       const id = randomUUID();
       this.db
         .prepare(
@@ -115,7 +120,7 @@ export class Deliveries {
         const attempt = this.db
           .prepare(
             `SELECT a.id,json_extract(a.plan,'$.delivery') AS adapter,t.status,t.source,s.expires FROM attempt_tokens k JOIN task_attempts a ON a.id=k.attempt
-        JOIN tasks t ON t.id=a.task_id LEFT JOIN launch_slots s ON s.task=t.id WHERE k.hash=? AND json_extract(a.plan,'$.delivery') IN ('pi-v1','pi-retired')
+        JOIN tasks t ON t.id=a.task_id LEFT JOIN launch_slots s ON s.task=t.id WHERE k.hash=? AND json_extract(a.plan,'$.delivery') IN (${adaptersSql},'pi-retired')
         AND a.id=(SELECT id FROM task_attempts WHERE task_id=t.id ORDER BY rowid DESC LIMIT 1)`,
           )
           .get(createHash("sha256").update(token).digest("hex"));
@@ -136,7 +141,7 @@ export class Deliveries {
         }
         if (operation === "claim") {
           if (typeof body.idle !== "boolean") throw reject(400, "Expected harness readiness");
-          if (attempt.adapter !== "pi-v1" || attempt.status !== "running" || attempt.expires !== -1) return;
+          if (!isDeliveryAdapter(attempt.adapter) || attempt.status !== "running" || attempt.expires !== -1) return;
 
           const rows = this.db
             .prepare(
@@ -171,7 +176,7 @@ export class Deliveries {
         if (
           !validText(body.id, 128) ||
           !validText(body.receipt, 128) ||
-          (body.outcome !== "delivered" && body.outcome !== "deferred")
+          (body.outcome !== "delivered" && body.outcome !== "deferred" && body.outcome !== "failed")
         )
           throw reject(400, "Invalid acknowledgement");
         const row = this.db
@@ -182,7 +187,7 @@ export class Deliveries {
           const state =
             body.outcome === "delivered"
               ? "delivered"
-              : attempt.adapter === "pi-v1" &&
+              : body.outcome !== "failed" && isDeliveryAdapter(attempt.adapter) &&
                   attempt.expires === -1 &&
                   ["running", "reconciling", "paused"].includes(String(attempt.status))
                 ? "queued"
@@ -191,7 +196,7 @@ export class Deliveries {
             .prepare(
               "UPDATE deliveries SET state=?,reason=?,receipt=CASE WHEN ?='queued' THEN NULL ELSE receipt END WHERE id=?",
             )
-            .run(state, state === "failed" ? "Session ended before delivery" : null, state, body.id);
+            .run(state, state === "failed" ? "Harness rejected the delivery or the session ended" : null, state, body.id);
         }
         return;
       });

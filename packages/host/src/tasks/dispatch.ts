@@ -1,3 +1,4 @@
+import { isDeliveryAdapter } from "./adapters.js";
 import { digest, sharedTools, type Binding } from "./result-mcp.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -166,14 +167,16 @@ export class TaskDispatcher {
       let reason = "No permitted launch profile matches this request";
       for (const option of options) {
         const target = this.config.hosts[option.host]!;
-        let delivery:"pi-v1"|undefined;
+        let delivery:Binding["delivery"];
         try {
           const health = await this.call(target, "/health");
           if (!canLaunch(health, option) || !record(health) || health.taskMcpVersion!==1 || !Array.isArray(health.agents)
             || (launch && !health.agents.some(a=>a.name===option.agent && a.promptHarness===launch.harness))) {
             reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
           }
-          if(health.piDeliveryVersion===1 && health.agents.some(a=>a.name===option.agent && a.promptHarness==="pi")) delivery="pi-v1";
+          const native = health.agents.find(a=>a.name===option.agent)?.deliveryAdapter;
+          if(isDeliveryAdapter(native)) delivery=native;
+          else if(health.piDeliveryVersion===1 && health.agents.some(a=>a.name===option.agent && a.promptHarness==="pi")) delivery="pi-v1";
         } catch { reason = "Configured launch host unavailable"; continue; }
         if (this.stopped) return;
         const claim = this.claim(task, option, target.url, delivery);

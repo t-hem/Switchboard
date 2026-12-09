@@ -1,0 +1,60 @@
+"""Attempt-scoped delivery client. Only acknowledgement requests are replayed."""
+import json
+import os
+import threading
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+class Deliveries:
+    def __init__(self):
+        self.origin = os.environ["SWITCHBOARD_DELIVERY_ORIGIN"]
+        self.token = os.environ["SWITCHBOARD_MCP_TOKEN"]
+        self.http = build_opener(ProxyHandler({}), NoRedirect())
+        self.lock = threading.Lock()
+        self.pending = None
+        self.outcome = None
+        self.retired = False
+
+    def post(self, operation, body):
+        request = Request(self.origin + "/task-delivery/" + operation,
+                          data=json.dumps(body).encode(), headers={
+                              "Content-Type": "application/json",
+                              "Authorization": "Bearer " + self.token})
+        with self.http.open(request, timeout=4) as response:
+            return json.load(response) if response.status == 200 else None
+
+    def confirm(self, delivery_id, outcome="delivered"):
+        with self.lock:
+            if self.pending and self.pending["id"] == delivery_id:
+                self.outcome = outcome
+
+    def poll(self, ready, deliver):
+        while True:
+            threading.Event().wait(1)
+            try:
+                with self.lock:
+                    pending, outcome = self.pending, self.outcome
+                if pending and outcome:
+                    self.post("ack", {"id":pending["id"], "receipt":pending["receipt"], "outcome":outcome})
+                    with self.lock:
+                        self.pending = self.outcome = None
+                elif self.retired:
+                    self.post("retire", {})
+                    return
+                elif not pending and ready():
+                    item = self.post("claim", {"idle":True})
+                    if item:
+                        with self.lock:
+                            self.pending = item
+                        if not ready():
+                            self.confirm(item["id"], "deferred")
+                        else:
+                            deliver(item)
+            except (OSError, ValueError):
+                # After an ambiguous send, keep the claim until the harness confirms it.
+                continue

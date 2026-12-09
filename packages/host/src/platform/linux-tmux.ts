@@ -1,3 +1,4 @@
+import { adapterFile, vibePython } from "../tasks/adapters.js";
 import { configureMcp } from "../tasks/harness-mcp.js";
 import { promptHarness } from "../tasks/prompt.js";
 import { execFileSync } from "node:child_process";
@@ -179,6 +180,12 @@ export class LinuxTmuxBackend implements SessionBackend {
         const harness=promptHarness(executable,args);
         if(!harness)throw Error("Unsupported MCP harness");
         ({args,env}=configureMcp(gate+".mcp",harness,taskMcp,args,env));
+        if (taskMcp.delivery === "vibe-v1") {
+          const python = vibePython(executable);
+          if (!python || harness !== "vibe") throw Error("Vibe delivery launcher unavailable");
+          executable = python;
+          args = ["-I", adapterFile("vibe_delivery.py"), ...args];
+        }
       }
       if (initialPrompt !== undefined) fs.writeFileSync(promptFile, initialPrompt, {flag:"wx",mode:0o600});
       this.#tmux("new-session", "-d", "-s", target, "-x", String(session.cols), "-y", String(session.rows),

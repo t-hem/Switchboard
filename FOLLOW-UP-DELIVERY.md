@@ -43,3 +43,7 @@ These are feasibility tests for delivering a second message to the interactive a
 ## Implementation boundary
 
 Pi retains its existing native extension. These experiments establish where a future adapter can deliver a message. For Codex, distinguish queue acceptance from consumption. For Vibe, correlate the user history event with the delivery’s entry ID. For Claude, terminal fallback still needs protection for approvals, partially typed drafts, slash commands and the interval between paste and Enter. Reusing a queue or injecting a second message after an ambiguous acknowledgement needs a separate retry test.
+
+### Implementation checkpoints
+
+- [x] Vibe delivery. New managed sessions on compatible workers use the installed TUI with a session-scoped stdio relay. Switchboard marks a delivery acknowledged only after the server emits its matching user history entry. In an isolated HTTP-to-tmux rehearsal using Vibe 3.2.1, the same delivery key returned one receipt and the original pane showed the second model answer.

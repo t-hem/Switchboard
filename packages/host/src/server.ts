@@ -1,3 +1,4 @@
+import { isDeliveryAdapter, vibePython } from "./tasks/adapters.js";
 import fs from "node:fs";
 import { object, toolName } from "./tasks/launch-request.js";
 import type { Binding } from "./tasks/result-mcp.js";
@@ -184,7 +185,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     agents: deps.registry.list().map(agent => {
       const def = deps.registry.resolved(agent.name);
       const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
-      return harness ? { ...agent, promptHarness: harness } : agent;
+      const native = harness === "vibe" && vibePython(deps.registry.executablePath(agent.name) ?? "") ? "vibe-v1" : undefined;
+      return harness ? { ...agent, promptHarness: harness, deliveryAdapter:native } : agent;
     }),
     taskHistory:!!taskStore, taskMcpVersion:1, piDeliveryVersion:1,
     sessionCount: deps.sessions.count,
@@ -495,7 +497,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       }
       if(body.taskMcp!==undefined) {
         const binding=body.taskMcp;
-        if(!object(binding) || (binding.delivery!==undefined && binding.delivery!=="pi-v1") || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
+        if(!object(binding) || (binding.delivery!==undefined && !isDeliveryAdapter(binding.delivery)) || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
           || !Array.isArray(binding.servers) || !binding.servers.every(s=>object(s)&&toolName(s.name)&&typeof s.url==="string"&&/^https?:\/\//.test(s.url))
           || (binding.tools!==undefined && !(Array.isArray(binding.tools)&&binding.tools.every(toolName)))
           || (binding.model!==undefined && (typeof binding.model!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,255}$/.test(binding.model))))

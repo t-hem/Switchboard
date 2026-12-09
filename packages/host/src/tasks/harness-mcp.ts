@@ -20,6 +20,7 @@ export function configureMcp(
     return file;
   };
   const env = { ...environment };
+  if (binding.delivery) env.SWITCHBOARD_DELIVERY_ORIGIN = new URL(binding.servers.find(s=>s.name==="switchboard")!.url).origin;
   const flags = [...args];
   if (binding.model) {
     for (let i = 0; i < flags.length; i++)
