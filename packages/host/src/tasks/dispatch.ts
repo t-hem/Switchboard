@@ -151,9 +151,15 @@ export class TaskDispatcher {
     const ready = this.db.prepare("SELECT id,source,request FROM tasks WHERE status='ready' ORDER BY created_at").all();
     for (const row of ready) {
       if (this.stopped) return;
+      // Registered callers without dispatch configuration retain the existing gate-only mode.
+      if (this.config.genericWorker?.reservedSources.includes(String(row.source)) &&
+          !Object.keys(this.config.applications).length) continue;
       const task = String(row.id);
       const request = JSON.parse(String(row.request)) as TaskRequest;
-      if(!this.config.mcpBaseUrl) { this.hold(task,"Configure taskLaunch.mcpBaseUrl with the intake origin reachable from the target"); continue; }
+      const generic = this.config.genericWorker;
+      const origin = generic && !generic.reservedSources.includes(String(row.source))
+        ? this.config.hosts[generic.host]?.url : this.config.mcpBaseUrl;
+      if(!origin) { this.hold(task,"Configure taskLaunch.mcpBaseUrl with the intake origin reachable from the target"); continue; }
       const launch=request.launch;
       const selectedHost=request.execution?.host??this.db.prepare("SELECT host FROM application_hosts WHERE source=?").get(row.source!)?.host;
       const options = optionsFor(this.config, String(row.source), request).filter(o=>!selectedHost||o.host===selectedHost);
@@ -176,7 +182,6 @@ export class TaskDispatcher {
           break;
         }
         const {key,token}=claim;
-        const origin=this.config.mcpBaseUrl!;
         const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
         const binding:Binding={token,delivery,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
         try {

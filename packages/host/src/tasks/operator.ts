@@ -16,13 +16,9 @@ export class TaskOperator {
     ]);
     return [...sources].sort().map((source) => ({
       source,
-      hosts: [
-        ...new Set(
-          Object.values(applications[source]?.profiles ?? {})
-            .flat()
-            .map((option) => option.host),
-        ),
-      ],
+      hosts: config?.genericWorker && !config.genericWorker.reservedSources.includes(source)
+        ? [config.genericWorker.host]
+        : [...new Set(Object.values(applications[source]?.profiles ?? {}).flat().map(option => option.host))],
       selectedHost:
         this.db.prepare("SELECT host FROM application_hosts WHERE source=?").get(source)?.host ?? null,
     }));

@@ -1,5 +1,27 @@
 # Generic task intake for Switchboard
 
+## Submit from a new application
+
+A tmux-backed Switchboard host accepts JSON at `POST /tasks`. New applications use the installed harnesses directly. Run this on the worker for a keyless submission:
+
+```sh
+curl -sS http://127.0.0.1:7777/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"source":"my-app","harness":"pi","prompt":"List the files here and call report_result.","idempotencyKey":"inventory-1"}'
+```
+
+The response is HTTP 202 with an `id`. Poll `GET /tasks/{id}` with the header `X-Switchboard-Source: my-app` for status and results. An identical retry with the same source and key returns the same ID. Invalid JSON or an invalid envelope returns HTTP 400. Cooldowns, concurrency and optional JEV evaluation still run before launch.
+
+Both flat launch envelopes and version 1 instruction envelopes accept a source label in the JSON or the `X-Switchboard-Source` header. Omitting both uses the shared label `external`. A label groups history and scopes retries. Generic callers that use the same label share that task namespace. Existing credential-bound source names are reserved. New labels need no registration.
+
+Flat requests can specify the harness, model, prompt, existing worker cwd, HTTP MCP servers and tool names. The receiving host runs the task and defaults cwd to `SWITCHBOARD_DIR/task-workspace`. Use the shared `report_result` tool for explicit completion. Registered callers can still use their configured worker profiles, integrations and upstream completion tools.
+
+Keyless intake accepts direct loopback requests to a loopback hostname from local applications. For other machines, set one host-wide `taskIntakeKey` of at least 24 characters and send it as `Authorization: Bearer <key>` over a trusted connection. Keep the administration token private. A reverse proxy must preserve the forwarding information.
+
+- [x] Verify a previously unknown app on a host with no application entries. A duplicate submission launched one tmux PTY with the requested harness, prompt and MCP configuration.
+- [x] Activate generic intake on tom-ai-machine. Verified keyless, shared-key and registered receipt lookup, rejection of a malformed submission, and survival of the four existing tmux sessions. All 120 host tests and the isolated task-launch rehearsal passed.
+
+
 **Resume here** — T1–T10 are complete on isolated development branches. T10 verification and the job-finder revision are recorded below. Regular traffic requires a separate deployment decision.
 
 ## Ownership and first contract
@@ -115,7 +137,7 @@ Final T5 verification passed both workspace typechecks and builds, all 112 host 
 
 T6 transport checkpoint. POST /tasks and the application-authenticated POST /sessions adapter accept the flat launch envelope. DELETE /sessions/{returned-id} requests a scoped stop. Each attempt gets a unique bearer credential for the intake host’s /task-mcp endpoints. Only its digest is retained by intake. Operator-approved upstream endpoints run behind a tool-filtering relay. The target generates private per-session harness configuration. Typechecks, builds, the existing host suite and the isolated four-harness tmux startup/recovery rehearsal passed.
 
-#### Connecting an application
+#### Optional registered application profiles
 
 1. Configure an application bearer credential in `taskApplications` on the intake host. Use it for submission, lookup and stop. Add a launch profile as in T4, with the agent set to the registered harness and its cwd set to the application's default working directory on the worker.
 2. Set `taskLaunch.applications.<application>.mcpUrls` to the exact upstream HTTP MCP URLs the application may submit. The intake host connects to those URLs, so a loopback URL refers to the intake machine. For a remote worker, set `taskLaunch.mcpBaseUrl` to the intake origin reachable from that worker. Use HTTPS across untrusted networks. With local workers, Switchboard can derive a loopback origin.

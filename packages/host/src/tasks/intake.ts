@@ -38,15 +38,31 @@ function isTask(body: unknown): body is TaskRequest {
       && fields.deduplication_key.trim().length > 0 && fields.deduplication_key.length <= 256));
 }
 
-export function registerTaskIntake(app: FastifyInstance, applications: Record<string, string>, store: TaskRepository, config?:TaskLaunch) {
+function validGenericSource(source: unknown, applications: Record<string, string>): source is string {
+  return typeof source === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(source) &&
+    !Object.hasOwn(applications, source) && !Object.hasOwn(Object.prototype, source);
+}
+
+export function registerTaskIntake(app: FastifyInstance, applications: Record<string, string>, store: TaskRepository, config?:TaskLaunch, generic?: { key?: string }) {
   const credentials = Object.entries(applications);
   return app.register(async api => {
     api.decorateRequest("taskSource", "");
     api.addHook("onRequest", async (req, reply) => {
       const token = bearerToken(req.headers.authorization);
       const caller = credentials.find(([, expected]) => tokenMatches(expected, token));
-      if (!caller) return reply.code(401).send({ error: "unauthorized" });
-      req.taskSource = caller[0];
+      if (caller) { req.taskSource = caller[0]; return; }
+      const peer = req.raw.socket.remoteAddress;
+      const local = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+      const direct = !["origin","sec-fetch-site","forwarded","x-forwarded-for","x-real-ip"].some(h => h in req.headers);
+      const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host ?? "");
+      const keyless = !req.headers.authorization && local && localHost && direct;
+      if (!generic || !(keyless || (generic.key && tokenMatches(generic.key, token))))
+        return reply.code(401).send({ error: "unauthorized" });
+      const source = req.headers["x-switchboard-source"] ?? "external";
+      if (!validGenericSource(source, applications))
+        return reply.code(400).send({ error: "Invalid or reserved application source" });
+      req.genericCaller = true;
+      req.taskSource = source;
     });
     api.addHook("onSend", async (req, reply, payload) => {
       if (req.routeOptions.url !== "/tasks" || req.method !== "POST" || !store.gate || typeof payload !== "string") return payload;
@@ -69,7 +85,16 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
         deliveries.lookup(req.taskSource,req.params,req.params.id)??reply.code(404).send({error:"Unknown delivery"}));
     }
     api.post("/tasks", { bodyLimit: 65536 }, async (req, reply) => {
-      const request = isTask(req.body) ? req.body : parseLaunchRequest(req.body);
+      let body = req.body;
+      if (req.genericCaller && body && typeof body === "object" && "source" in body) {
+        const { source, ...envelope } = body;
+        if (!validGenericSource(source, applications) ||
+            (req.headers["x-switchboard-source"] !== undefined && req.taskSource !== source))
+          return reply.code(400).send({ error: "Invalid, conflicting or reserved application source" });
+        req.taskSource = source;
+        body = envelope;
+      }
+      const request = isTask(body) ? body : parseLaunchRequest(body);
       if (!request) return reply.code(400).send({ error: "invalid v1 task envelope" });
       const { id, created } = store.accept(req.taskSource, request);
       req.newTask = created;
@@ -85,5 +110,5 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
 }
 
 declare module "fastify" {
-  interface FastifyRequest { taskSource: string; newTask?: boolean }
+  interface FastifyRequest { taskSource: string; genericCaller?: boolean; newTask?: boolean }
 }

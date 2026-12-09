@@ -102,7 +102,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   await app.register(cors, {
     origin: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Authorization", "Content-Type"],
+    allowedHeaders: ["Authorization", "Content-Type", "X-Switchboard-Source"],
   });
   await app.register(websocket);
 
@@ -137,25 +137,41 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     void reply.code(status).send({ error: message });
   });
 
-  const applications = deps.hostConfig.taskApplications;
+  const applications = deps.hostConfig.taskApplications ?? {};
+  const generic = deps.hostConfig.sessionBackend === "tmux";
+  let launchConfig = deps.hostConfig.taskLaunch;
+  if (generic) {
+    const origin = "http://127.0.0.1:" + deps.hostConfig.port;
+    const hosts = { ...launchConfig?.hosts };
+    let host = Object.keys(hosts).find(id => hosts[id]?.url === origin && hosts[id]?.token === deps.hostConfig.token);
+    if (!host) {
+      host = "local";
+      while (Object.hasOwn(hosts, host)) host += "_";
+      hosts[host] = { url: origin, token: deps.hostConfig.token };
+    }
+    const cwd = path.join(configDir(), "task-workspace");
+    fs.mkdirSync(cwd, {recursive: true, mode: 0o700});
+    launchConfig = { ...launchConfig, hosts, applications: launchConfig?.applications ?? Object.create(null),
+      genericWorker: {host, cwd, reservedSources: Object.keys(applications),
+        agents: () => deps.registry.list().map(agent => agent.name).filter(name => /^[a-zA-Z0-9_-]{1,64}$/.test(name))} };
+  }
   let taskStore: import("./tasks/store.js").TaskStore | undefined;
-  if (applications && Object.keys(applications).length) {
+  if (generic || Object.keys(applications).length) {
     const { TaskStore } = await import("./tasks/store.js");
     const store = new TaskStore(path.join(configDir(), "tasks.sqlite"), process.env.OPENROUTER_API_KEY, deps.hostConfig.taskGate);
     taskStore = store;
-    store.mcp.register(app,deps.hostConfig.taskLaunch);
-    const launchConfig=deps.hostConfig.taskLaunch;
+    store.mcp.register(app,launchConfig);
     store.deliveries.registerAdapter(app,launchConfig);
     if(launchConfig && !launchConfig.mcpBaseUrl && Object.values(launchConfig.hosts).every(host =>
       ["localhost","127.0.0.1","[::1]"].includes(new URL(host.url).hostname)))
       launchConfig.mcpBaseUrl="http://127.0.0.1:"+deps.hostConfig.port;
-    const dispatcher = deps.hostConfig.taskLaunch && store.dispatcher(deps.hostConfig.taskLaunch);
+    const dispatcher = launchConfig && store.dispatcher(launchConfig);
     if (dispatcher) {
       app.addHook("onListen", async () => dispatcher.start());
       app.addHook("preClose", async () => dispatcher.stop());
     }
     app.addHook("onClose", async () => { await store.gate.drain(); store.close(); });
-    await registerTaskIntake(app, applications, store, launchConfig);
+    await registerTaskIntake(app, applications, store, launchConfig, generic ? {key: deps.hostConfig.taskIntakeKey} : undefined);
   }
 
   // --- unauthenticated ------------------------------------------------------
@@ -388,7 +404,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     });
 
     if (taskStore) {
-      const op=taskStore.operator, config=deps.hostConfig.taskLaunch;
+      const op=taskStore.operator, config=launchConfig;
       api.post<{Body:{keys?:unknown}}>("/operator/session-origins",async(req,reply)=>{
         const keys=req.body?.keys;
         if(!Array.isArray(keys)||keys.length>256||!keys.every(k=>typeof k==="string"&&k.length<=200))return reply.code(400).send({error:"Invalid attempt keys"});

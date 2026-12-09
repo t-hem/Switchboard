@@ -96,6 +96,10 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
     }
   }
 
+  if (raw.taskIntakeKey !== undefined && (typeof raw.taskIntakeKey !== "string" || raw.taskIntakeKey.length < 24 ||
+      raw.taskIntakeKey === token || Object.values(taskApplications).includes(raw.taskIntakeKey)))
+    throw new Error("taskIntakeKey must be a distinct credential of at least 24 characters");
+
   const taskGate = { ...defaultPolicy };
   if (raw.taskGate !== undefined) {
     if (!isRecord(raw.taskGate)) throw new Error("taskGate must be an object");
@@ -120,6 +124,7 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
 
   return {
     config: {
+      taskIntakeKey: raw.taskIntakeKey as string | undefined,
       agentDiscordPresence:parsePresence(raw.agentDiscordPresence),
       taskApplications, taskGate, taskLaunch: parseLaunch(raw.taskLaunch, taskApplications),
       sessionBackend: backend,

@@ -6,6 +6,7 @@ import type { TaskRequest } from "./intake.js";
 export type Destination = { url: string; token: string };
 export type LaunchOption = { host: string; workspace: string; cwd: string; agent: string; kind?:"temporary"|"permanent"; onCompletion?:"preserve"|"close"; args?: string[] };
 export type TaskLaunch = {
+  genericWorker?: {host: string; cwd: string; agents: () => string[]; reservedSources: string[]};
   mcpBaseUrl?: string;
   hosts: Record<string, Destination>;
   applications: Record<string, { defaultProfile: string; deliveryCallers?:string[]; allowDeliveryInterrupt?:boolean; integrations?: Integrations; mcpUrls?: string[]; resultTools?: Record<string,string[]>; profiles: Record<string, LaunchOption[]> }>;
@@ -63,6 +64,16 @@ export function parseLaunch(raw: unknown, applications: Record<string, string>):
 
 export function optionsFor(config: TaskLaunch, source: string, request: TaskRequest) {
   const route = config.applications[source];
+  const generic = config.genericWorker;
+  if (!route && generic && !generic.reservedSources.includes(source)) {
+    const execution = request.execution;
+    if ((execution?.host && execution.host !== generic.host) ||
+        (execution?.profile && execution.profile !== "default") ||
+        (execution?.workspace && execution.workspace !== "local")) return [];
+    return generic.agents().map((agent): LaunchOption => ({
+      host: generic.host, workspace: "local", agent, cwd: request.launch?.cwd ?? generic.cwd,
+    }));
+  }
   const profile = request.execution?.profile ?? route?.defaultProfile;
   const options = route && profile && Object.hasOwn(route.profiles, profile) ? route.profiles[profile] : [];
   const req = request.launch;

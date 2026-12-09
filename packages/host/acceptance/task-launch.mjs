@@ -228,6 +228,26 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
       console.log("PASS live Pi in managed tmux held active context while busy, survived daemon restarts and received one new turn");
     }finally{release();await fixture.close();}
   }
+  // The worker has no taskApplications or taskLaunch configuration.
+  const genericBody = {source:"new-client", harness:"codex", prompt:"Unregistered client fixture",
+    mcpServers:[{name:"fixture", transport:"http", url:presenceUrl+"/mcp"}], idempotencyKey:"generic-retry"};
+  const submit = async () => {
+    const response = await fetch(origin(targetPort)+"/tasks", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify(genericBody)});
+    assert.equal(response.status,202);
+    return (await response.json()).id;
+  };
+  const genericId = await submit();
+  assert.equal(await submit(),genericId);
+  await until(async () => {
+    const response = await fetch(origin(targetPort)+"/tasks/"+genericId, {headers:{"X-Switchboard-Source":"new-client"}});
+    const task = await response.json();
+    return task.status==="awaiting_result" && task.attempts.length===1;
+  }, "unregistered client PTY");
+  const genericArgv = JSON.parse(fs.readFileSync(path.join(dir,"worker","task-workspace","argv-codex.jsonl"),"utf8"));
+  assert.equal(genericArgv.at(-1),genericBody.prompt);
+  assert.ok(genericArgv.some(arg=>arg.includes("mcp_servers.fixture=")));
+  console.log("PASS unregistered keyless client, default workspace, requested MCP and one tmux launch across retry");
   console.log("PASS exact initial argv for four harness fixtures, prompt cleanup, stable PTY after restart, deduplicated retry and exit reconciliation");
 } finally {
   if(session)await api(targetPort,"/sessions/"+session,admin,undefined,"DELETE").catch(()=>{});
