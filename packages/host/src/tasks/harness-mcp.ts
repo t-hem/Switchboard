@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { adapterFile } from "./adapters.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -47,6 +49,20 @@ export function configureMcp(
       );
     flags.push("--extension", fileURLToPath(new URL("./pi-extension.js", import.meta.url)));
   } else if (harness === "claude") {
+    if (binding.delivery === "claude-v1") {
+      const id = randomUUID();
+      env.SWITCHBOARD_CLAUDE_ID = id;
+      env.SWITCHBOARD_CLAUDE_DIR = dir;
+      const command = { type:"command", command:"/usr/bin/python3",
+        args:["-I", adapterFile("claude_delivery.py")] };
+      const wake = { hooks:[{ ...command, asyncRewake:true, timeout:604800 }] };
+      flags.push("--session-id", id, "--settings", write("delivery.json", JSON.stringify({
+        hooks:{
+          SessionStart:[wake], Stop:[wake],
+          PostToolUse:[{matcher:"mcp__switchboard__receive_followup",hooks:[command]}]
+        }
+      })), "--allowedTools", "mcp__switchboard__receive_followup");
+    }
     const mcpServers = Object.fromEntries(
       binding.servers.map((s) => [
         s.name,

@@ -197,7 +197,7 @@ export class ResultMcp {
         token &&
         this.db
           .prepare(
-            `SELECT t.*,a.id AS attempt FROM attempt_tokens k JOIN task_attempts a ON k.attempt=a.id
+            `SELECT t.*,a.id AS attempt,json_extract(a.plan,'$.delivery') AS delivery FROM attempt_tokens k JOIN task_attempts a ON k.attempt=a.id
         JOIN tasks t ON t.id=a.task_id WHERE k.hash=? AND a.id=(SELECT id FROM task_attempts WHERE task_id=t.id ORDER BY rowid DESC LIMIT 1)`,
           )
           .get(digest(token));
@@ -283,7 +283,20 @@ export class ResultMcp {
               return error(-32603, "Upstream MCP request failed or tool unavailable");
             }
           }
-          if (body.method === "tools/list") return answer({ tools: sharedTools(integrations) });
+          const claudeChat = row.delivery === "claude-v1" && row.status === "running";
+          if (body.method === "tools/list") {
+            const tools = sharedTools(integrations);
+            return answer({tools: row.delivery === "claude-v1" ? [...tools, {
+              name:"receive_followup", description:"Read a follow-up message for this chat by delivery ID.",
+              inputSchema:{type:"object", properties:{id:{type:"string"}}, required:["id"], additionalProperties:false}
+            }] : tools});
+          }
+          if (params.name === "receive_followup" && claudeChat && object(params.arguments) && typeof params.arguments.id === "string") {
+            const message = this.db.prepare("SELECT content FROM deliveries WHERE attempt=? AND id=? AND state='uncertain'")
+              .get(row.attempt!, params.arguments.id);
+            if (!message) return error(-32602, "Delivery unavailable");
+            return answer({content:[{type:"text",text:String(message.content)}]});
+          }
           if (params.name === "notify_owner" && integrations?.ownerWebhook && row.status !== "completed") {
             try {
               const value = await this.notifications.send(

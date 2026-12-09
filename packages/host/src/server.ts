@@ -187,7 +187,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
       const executable = deps.registry.executablePath(agent.name) ?? "";
       const native = harness === "vibe" && vibePython(executable) && /\b3\.2\.1\b/.test(harnessVersion(executable)) ? "vibe-v1"
-        : harness === "codex" && /^codex-cli 0\.174\.0$/.test(harnessVersion(executable)) ? "codex-v1" : undefined;
+        : harness === "codex" && /^codex-cli 0\.174\.0$/.test(harnessVersion(executable)) ? "codex-v1"
+        : harness === "claude" && /^2\.1\.340 \(Claude Code\)$/.test(harnessVersion(executable)) ? "claude-v1" : undefined;
       return harness ? { ...agent, promptHarness: harness, deliveryAdapter:native } : agent;
     }),
     taskHistory:!!taskStore, taskMcpVersion:1, piDeliveryVersion:1,
