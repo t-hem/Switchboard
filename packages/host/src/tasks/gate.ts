@@ -36,6 +36,17 @@ export class LaunchGate {
     } catch (error) { this.db.exec("ROLLBACK TO expire_gate; RELEASE expire_gate"); throw error; }
   }
 
+  retryAfterSeconds(source:string) {
+    const now = Date.now();
+    const row = this.db.prepare(`SELECT max(started) AS lastStart,
+      count(*) FILTER (WHERE expires=-1 OR expires>?) AS occupied
+      FROM launch_slots WHERE source=?`).get(now,source)!;
+    const cooldown = Number(row.lastStart) + this.policy.cooldownMs - now;
+    // An active PTY has no scheduled finish. Offer a bounded polling interval.
+    const capacityDelay = Number(row.occupied) >= this.policy.concurrency ? 5000 : 0;
+    return Math.max(1, Math.ceil(Math.max(cooldown,capacityDelay)/1000));
+  }
+
   enabled() { return this.db.prepare("SELECT enabled FROM gate_config").get()?.enabled === 1; }
   setEnabled(enabled: boolean) {
     this.db.prepare("UPDATE gate_config SET enabled=?").run(Number(enabled));

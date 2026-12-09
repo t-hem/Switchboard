@@ -76,6 +76,8 @@ export async function submission(req: FastifyRequest, reply: FastifyReply, store
     if (!result.created) return reply.code(409).send({error:"Duplicate task",detail:result.detail});
     req.newTask = true;
     const launch = await store.finishLaunch(source,result.id);
+    if (launch.status === 429 && typeof launch.body.retryAfterSeconds === "number")
+      reply.header("Retry-After", String(launch.body.retryAfterSeconds));
     return reply.code(launch.status).send(launch.body);
   } catch (error) {
     if (error instanceof TaskConflict) return reply.code(409).send({error:error.message,detail:error.detail});

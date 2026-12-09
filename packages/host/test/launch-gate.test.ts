@@ -32,10 +32,16 @@ test("intake audits each HTTP request and reserves capacity before calling JEV",
   store.gate.setEnabled(true);
   await post("one", "draft", "a");
   await post("one", "changed", "a");
-  await post("one", "second", "b");
+  const busy = await post("one", "second", "b");
+  assert.equal(busy.statusCode,429);
+  assert.equal(busy.json().reason,"Application concurrency limit reached");
+  assert.equal(Number(busy.headers["retry-after"]),busy.json().retryAfterSeconds);
+  assert.ok(busy.json().retryAfterSeconds >= 29 && busy.json().retryAfterSeconds <= 30);
   await post("two", "check logs", "a");
   await store.gate.drain();
-  await post("two", "again", "b");
+  const cooldown = await post("two", "again", "b");
+  assert.equal(cooldown.json().reason,"Application cooldown is active");
+  assert.ok(Number(cooldown.headers["retry-after"]) > 0);
   await post("invalid", "secret", "x");
   assert.equal(calls, 1);
   const rows = store.gate.list().reverse();
@@ -99,4 +105,35 @@ test("external IDs reject duplicate HTTP submissions per application before laun
   assert.equal(second.statusCode,201);
   assert.notEqual(second.json().id,taskId);
   assert.equal((await post("one",{...payload,id:" "})).statusCode,400);
+});
+
+test("a refused request releases its identifiers and never launches in the background", async t => {
+  const store = new TaskStore(":memory:",undefined,{...defaultPolicy,cooldownMs:0});
+  const cfg = {hosts:{local:{url:"http://localhost",token:"fixture"}}, applications:{},
+    genericWorker:{host:"local",cwd:"/tmp",agents:()=>["pi"],reservedSources:[]}};
+  let creates = 0;
+  let session: {id:string;status:string;idempotencyKey:string} | undefined;
+  const worker = store.dispatcher(cfg,async (_target,route,body)=>{
+    if (route === "/health") return {taskMcpVersion:1,sessionBackend:"tmux",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
+    if (!body) return session ? [session] : [];
+    return session = {id:"pty-"+(++creates),status:"running",idempotencyKey:(body as {idempotencyKey:string}).idempotencyKey};
+  });
+  const app = Fastify();
+  await registerTaskIntake(app,"secret",store,cfg);
+  t.after(async()=>{await app.close();store.close();});
+  const post = (id:string) => app.inject({method:"POST",url:"/tasks",headers:{authorization:"Bearer secret"},
+    payload:{source:"app",harness:"pi",model:"test",id,idempotencyKey:id}});
+  assert.equal((await post("first")).json().sessionId,"pty-1");
+  const rejection = await post("second");
+  assert.equal(rejection.statusCode,429);
+  assert.equal(rejection.headers["retry-after"],"5");
+  assert.equal(store.lookup("app",rejection.json().id)?.externalId,"second");
+  session!.status = "exited";
+  await worker.tick();
+  assert.equal(creates,1);
+  assert.equal(store.lookup("app",rejection.json().id)?.status,"failed");
+  const retry = await post("second");
+  assert.equal(retry.statusCode,201);
+  assert.equal(retry.json().sessionId,"pty-2");
+  assert.equal((await post("second")).statusCode,409);
 });

@@ -102,7 +102,10 @@ export class TaskStore {
     const reason = String(task.reason ?? "Launch unavailable");
     const status = sessionId ? 201 : task.status === "reconciling" ? 502
       : Number(task.httpStatus) >= 400 ? Number(task.httpStatus) : 503;
-    const body = sessionId ? {id,sessionId} : {id,error:reason, outcome:task.status === "reconciling" ? "unknown" : "failed"};
+    const body = sessionId ? {id,sessionId} : {
+      id, error:reason, reason, outcome:task.status === "reconciling" ? "unknown" : "failed",
+      ...(status === 429 && {retryAfterSeconds:this.gate.retryAfterSeconds(source)})
+    };
     this.db.prepare("UPDATE intake_history SET http_status=?,reply=? WHERE id=(SELECT min(id) FROM intake_history WHERE task=?)")
       .run(status,JSON.stringify(body),id);
     return {status,body};
