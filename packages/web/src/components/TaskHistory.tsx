@@ -42,6 +42,7 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
   const [routes, setRoutes] = useState<TaskRoute[]>([]),
     [rows, setRows] = useState<TaskRow[]>([]),
     [next, setNext] = useState<number | null>(null);
+  const [sources,setSources] = useState<string[]>([]);
   const [detail, setDetail] = useState<TaskDetail | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -62,6 +63,7 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
       .then(([routes, page, detail]) => {
         if (current) {
           setRoutes(routes);
+          setSources(page.sources ?? [...new Set([...routes.map(r=>r.source),...page.tasks.map(t=>t.source)])].sort());
           setRows(page.tasks);
           setNext(page.next);
           setDetail(detail);
@@ -99,7 +101,7 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
         </button>
       </div>
       <label className="block text-xs">
-        Application
+        Source
         <select
           className={field}
           value={source}
@@ -109,16 +111,8 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
             setPages([0]);
           }}
         >
-          <option value="">All applications</option>
-          {[
-            ...new Set([
-              ...routes.map((r) => r.source),
-              ...rows.map((r) => r.source),
-              ...(source ? [source] : []),
-            ]),
-          ]
-            .sort()
-            .map((s) => (
+          <option value="">All sources</option>
+          {sources.map((s) => (
               <option key={s}>{s}</option>
             ))}
         </select>
@@ -207,7 +201,7 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
               className="block w-full border-t border-neutral-800 py-2 text-left"
               onClick={() => setId(t.id)}
             >
-              <span className="block truncate">{t.title}</span>
+              <span className="block truncate">{t.title || t.id}</span>
               <small>
                 {t.source} · {t.status} · {new Date(t.createdAt).toLocaleDateString()}
               </small>

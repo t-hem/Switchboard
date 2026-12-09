@@ -1,7 +1,7 @@
 import type {Deliveries} from "./deliveries.js";
 import type {TaskLaunch} from "./routing.js";
-import { parseLaunchRequest, validExternalId, type LaunchRequest } from "./launch-request.js";
-import type { FastifyInstance } from "fastify";
+import { object, parseLaunchRequest, validExternalId, type LaunchRequest } from "./launch-request.js";
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { LaunchGate } from "./gate.js";
 import { bearerToken, tokenMatches } from "../auth.js";
 
@@ -58,30 +58,45 @@ export function acceptHttpTask(store: TaskRepository, source: string, request: T
   }
 }
 
-function validGenericSource(source: unknown, applications: Record<string, string>): source is string {
-  return typeof source === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(source) &&
-    !Object.hasOwn(applications, source) && !Object.hasOwn(Object.prototype, source);
+function validSource(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value) &&
+    !Object.hasOwn(Object.prototype, value);
+}
+export function authorizeIntake(req: FastifyRequest, reply: FastifyReply, key?: string) {
+  if (!req.headers.authorization)
+    return reply.code(400).send({error:"Missing required header: Authorization", missing:["Authorization"]});
+  if (!key || !tokenMatches(key, bearerToken(req.headers.authorization)))
+    return reply.code(401).send({error:"Invalid task intake bearer credential"});
+}
+export function submission(req: FastifyRequest, reply: FastifyReply, store: TaskRepository) {
+  const fields = object(req.body) ? req.body : {};
+  const {source, harness, model, ...rest} = fields;
+  if (validSource(source)) req.taskSource = source;
+  const missing = ["source","harness","model"].filter(k => fields[k] == null ||
+    (typeof fields[k] === "string" && !(fields[k] as string).trim()));
+  if (missing.length) return reply.code(400).send({error:"Missing required fields: "+missing.join(", "),missing});
+  if (!validSource(source) || (req.headers["x-switchboard-source"] !== undefined && req.headers["x-switchboard-source"] !== source))
+    return reply.code(400).send({error:"Invalid or conflicting source"});
+  let request: TaskRequest | undefined;
+  if (isTask(rest)) {
+    const normalized = parseLaunchRequest({harness,model,prompt:JSON.stringify({instructions:rest.instructions,context:rest.context ?? {}})});
+    if (normalized) request = {...rest, instructions:normalized.instructions, launch:normalized.launch};
+  } else request = parseLaunchRequest({...rest,harness,model});
+  if (!request) return reply.code(400).send({error:"Invalid task envelope: check field names, types and values"});
+  const result = acceptHttpTask(store, source, request);
+  req.newTask = result.status === 202;
+  return reply.code(result.status).send(result.body);
 }
 
-export function registerTaskIntake(app: FastifyInstance, applications: Record<string, string>, store: TaskRepository, config?:TaskLaunch, generic?: { key?: string }) {
-  const credentials = Object.entries(applications);
+export function registerTaskIntake(app: FastifyInstance, key: string | undefined, store: TaskRepository, config?:TaskLaunch) {
   return app.register(async api => {
     api.decorateRequest("taskSource", "");
     api.addHook("onRequest", async (req, reply) => {
-      const token = bearerToken(req.headers.authorization);
-      const caller = credentials.find(([, expected]) => tokenMatches(expected, token));
-      if (caller) { req.taskSource = caller[0]; return; }
-      const peer = req.raw.socket.remoteAddress;
-      const local = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
-      const direct = !["origin","sec-fetch-site","forwarded","x-forwarded-for","x-real-ip"].some(h => h in req.headers);
-      const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host ?? "");
-      const keyless = !req.headers.authorization && local && localHost && direct;
-      if (!generic || !(keyless || (generic.key && tokenMatches(generic.key, token))))
-        return reply.code(401).send({ error: "unauthorized" });
-      const source = req.headers["x-switchboard-source"] ?? "external";
-      if (!validGenericSource(source, applications))
-        return reply.code(400).send({ error: "Invalid or reserved application source" });
-      req.genericCaller = true;
+      const error = authorizeIntake(req,reply,key);
+      if (error) return error;
+      if (req.routeOptions.url === "/tasks" && req.method === "POST") return;
+      const source = req.headers["x-switchboard-source"];
+      if (!validSource(source)) return reply.code(400).send({error:"Expected X-Switchboard-Source header"});
       req.taskSource = source;
     });
     api.addHook("onSend", async (req, reply, payload) => {
@@ -103,22 +118,7 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       api.get<{Params:{task:string;session:string;id:string}}>(route+"/:id",async(req,reply)=>
         deliveries.lookup(req.taskSource,req.params,req.params.id)??reply.code(404).send({error:"Unknown delivery"}));
     }
-    api.post("/tasks", { bodyLimit: 65536 }, async (req, reply) => {
-      let body = req.body;
-      if (req.genericCaller && body && typeof body === "object" && "source" in body) {
-        const { source, ...envelope } = body;
-        if (!validGenericSource(source, applications) ||
-            (req.headers["x-switchboard-source"] !== undefined && req.taskSource !== source))
-          return reply.code(400).send({ error: "Invalid, conflicting or reserved application source" });
-        req.taskSource = source;
-        body = envelope;
-      }
-      const request = isTask(body) ? body : parseLaunchRequest(body);
-      if (!request) return reply.code(400).send({ error: "invalid v1 task envelope" });
-      const result = acceptHttpTask(store, req.taskSource, request);
-      req.newTask = result.status === 202;
-      return reply.code(result.status).send(result.body);
-    });
+    api.post("/tasks", {bodyLimit:65536}, async (req,reply)=>submission(req,reply,store));
     if(store.receipt) api.get<{Params:{key:string}}>("/task-receipts/:key",async(req,reply)=>
       store.receipt!(req.taskSource,req.params.key)??reply.code(404).send({error:"Unknown submission"}));
     api.get<{ Params: { id: string } }>("/tasks/:id", async (req, reply) => {
@@ -129,5 +129,5 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
 }
 
 declare module "fastify" {
-  interface FastifyRequest { taskSource: string; genericCaller?: boolean; newTask?: boolean }
+  interface FastifyRequest { taskSource: string; intakeSession?: boolean; newTask?: boolean }
 }

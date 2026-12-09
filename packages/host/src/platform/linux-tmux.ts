@@ -41,11 +41,13 @@ const errorText = (err: unknown): string => err instanceof Error ? err.message :
 
 // Read by /bin/sh on the target. Passing this script through systemd-run's
 // command line would allow its environment expansion to consume shell syntax.
+const LOAD_MCP_TOKEN = 'if [ -f "$0.mcp/token" ]; then SWITCHBOARD_MCP_TOKEN=$(/bin/cat -- "$0.mcp/token") || exit 1; export SWITCHBOARD_MCP_TOKEN; fi';
+const MCP_START = [LOAD_MCP_TOKEN, 'exec "$@"'].join("\n");
 const PROMPT_START = [
   'file="$0.prompt"',
   'prompt=$(/bin/cat -- "$file" && printf .) || exit 1',
   '/bin/rm -- "$file" || exit 1',
-  'if [ -f "$0.mcp/token" ]; then SWITCHBOARD_MCP_TOKEN=$(/bin/cat -- "$0.mcp/token") || exit 1; export SWITCHBOARD_MCP_TOKEN; fi',
+  LOAD_MCP_TOKEN,
   'exec "$@" -- "${prompt%.}"',
 ].join("\n");
 
@@ -172,6 +174,7 @@ export class LinuxTmuxBackend implements SessionBackend {
       // reads the local file once, then execs the harness with one literal argv.
       const gate = path.join(this.#gateDir, session.id);
       const promptFile = gate + ".prompt";
+      const startScript = initialPrompt !== undefined ? PROMPT_START : taskMcp ? MCP_START : undefined;
       if (taskMcp) {
         const harness=promptHarness(executable,args);
         if(!harness)throw Error("Unsupported MCP harness");
@@ -185,7 +188,7 @@ export class LinuxTmuxBackend implements SessionBackend {
         "--property=KillMode=control-group", "--property=TimeoutStopSec=3", "--",
         "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
         "TERM=xterm-256color", "/bin/sh", "-c",
-        initialPrompt === undefined
+        startScript === undefined
           ? 'while [ ! -e "$1" ]; do sleep 0.05; done; shift; exec "$@"'
           : 'while [ ! -e "$1" ]; do sleep 0.05; done; exec /bin/sh "$@"',
         "switchboard-start", gate, executable, ...args);
@@ -202,9 +205,9 @@ export class LinuxTmuxBackend implements SessionBackend {
         if (Date.now() >= deadline) throw new Error("Workload scope did not become ready");
       }
       this.#tag(entry);
-      if (initialPrompt === undefined) fs.writeFileSync(gate, "", {flag:"wx",mode:0o600});
+      if (startScript === undefined) fs.writeFileSync(gate, "", {flag:"wx",mode:0o600});
       else {
-        fs.writeFileSync(gate + ".tmp", PROMPT_START, {flag:"wx",mode:0o600});
+        fs.writeFileSync(gate + ".tmp", startScript, {flag:"wx",mode:0o600});
         fs.renameSync(gate + ".tmp", gate);
       }
       entry.phase = "running";

@@ -5,14 +5,14 @@ export class TaskOperator {
   constructor(private db: DatabaseSync) {
     db.exec("CREATE TABLE IF NOT EXISTS application_hosts(source TEXT PRIMARY KEY,host TEXT NOT NULL)");
   }
+  sources(): string[] {
+    return this.db.prepare("SELECT DISTINCT source FROM tasks ORDER BY source").all().map(row=>String(row.source));
+  }
   routes(config?: TaskLaunch) {
     const applications = config?.applications ?? {};
     const sources = new Set([
       ...Object.keys(applications),
-      ...this.db
-        .prepare("SELECT DISTINCT source FROM tasks")
-        .all()
-        .map((r) => String(r.source)),
+      ...this.sources(),
     ]);
     return [...sources].sort().map((source) => ({
       source,

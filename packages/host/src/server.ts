@@ -1,10 +1,10 @@
 import fs from "node:fs";
-import { parseLaunchRequest, object, toolName } from "./tasks/launch-request.js";
+import { object, toolName } from "./tasks/launch-request.js";
 import type { Binding } from "./tasks/result-mcp.js";
 import path from "node:path";
 import { configDir } from "./config.js";
 import { promptHarness } from "./tasks/prompt.js";
-import { acceptHttpTask, registerTaskIntake } from "./tasks/intake.js";
+import { authorizeIntake, submission, registerTaskIntake } from "./tasks/intake.js";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -156,7 +156,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         agents: () => deps.registry.list().map(agent => agent.name).filter(name => /^[a-zA-Z0-9_-]{1,64}$/.test(name))} };
   }
   let taskStore: import("./tasks/store.js").TaskStore | undefined;
-  if (generic || Object.keys(applications).length) {
+  if (generic || deps.hostConfig.taskIntakeKey || Object.keys(applications).length) {
     const { TaskStore } = await import("./tasks/store.js");
     const store = new TaskStore(path.join(configDir(), "tasks.sqlite"), process.env.OPENROUTER_API_KEY, deps.hostConfig.taskGate);
     taskStore = store;
@@ -171,7 +171,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       app.addHook("preClose", async () => dispatcher.stop());
     }
     app.addHook("onClose", async () => { await store.gate.drain(); store.close(); });
-    await registerTaskIntake(app, applications, store, launchConfig, generic ? {key: deps.hostConfig.taskIntakeKey} : undefined);
+    await registerTaskIntake(app, deps.hostConfig.taskIntakeKey, store, launchConfig);
   }
 
   // --- unauthenticated ------------------------------------------------------
@@ -395,12 +395,30 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     api.addHook("onRequest", async (req, reply) => {
       const sessionRoute=req.routeOptions.url;
       if(taskStore && ((req.method==="POST" && sessionRoute==="/sessions") || (req.method==="DELETE" && sessionRoute==="/sessions/:id"))) {
-        const caller=Object.entries(applications ?? {}).find(([,secret])=>tokenMatches(secret,bearerToken(req.headers.authorization)));
-        if(caller){ req.taskSource=caller[0]; return; }
+        if (!tokenMatches(deps.hostConfig.token, bearerToken(req.headers.authorization))) {
+          const error=authorizeIntake(req,reply,deps.hostConfig.taskIntakeKey);
+          if(error)return error;
+          req.intakeSession=true;
+          if(req.method==="DELETE"){
+            const source=req.headers["x-switchboard-source"];
+            if(typeof source!=="string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(source))
+              return reply.code(400).send({error:"Expected X-Switchboard-Source header"});
+            req.taskSource=source;
+          }
+          return;
+        }
       }
       if (!tokenMatches(deps.hostConfig.token, bearerToken(req.headers.authorization))) {
         return reply.code(401).send({ error: "unauthorized" });
       }
+    });
+
+    api.addHook("onSend", async(req,reply,payload)=>{
+      if(req.intakeSession && req.method==="POST" && !req.newTask && typeof payload==="string"){
+        const result=JSON.parse(payload);
+        taskStore?.gate.record(req.taskSource ?? "",result.detail?.taskId ?? null,req.body,reply.statusCode,result,result.error);
+      }
+      return payload;
     });
 
     if (taskStore) {
@@ -419,7 +437,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         const before=Number(req.query.before??Number.MAX_SAFE_INTEGER);
         if(!Number.isSafeInteger(before)||before<1)return reply.code(400).send({error:"Invalid history cursor"});
         const rows=op.list(before,req.query.source);
-        return {tasks:rows.slice(0,50),next:rows.length>50?rows[49]!.cursor:null};
+        return {sources:op.sources(),tasks:rows.slice(0,50),next:rows.length>50?rows[49]!.cursor:null};
       });
       api.get<{Params:{id:string}}>("/operator/tasks/:id",async(req,reply)=>op.detail(req.params.id)??reply.code(404).send({error:"Unknown task"}));
       const approvals = taskStore.mcp.approvals;
@@ -448,14 +466,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     api.get("/sessions", async (): Promise<Session[]> => deps.sessions.list());
 
     api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply) => {
-      if(req.taskSource && taskStore) {
-        const request=parseLaunchRequest(req.body);
-        if(!request){taskStore.gate.record(req.taskSource,null,req.body,400,{error:"Invalid launch request"},"Invalid launch request");return reply.code(400).send({error:"Invalid launch request"});}
-        const result = acceptHttpTask(taskStore, req.taskSource, request);
-        if (result.status === 409)
-          taskStore.gate.record(req.taskSource, result.body.detail.taskId, req.body, 409, result.body, result.body.error);
-        return reply.code(result.status).send(result.body);
-      }
+      if(req.intakeSession && taskStore) return submission(req,reply,taskStore);
       const body = req.body ?? {};
       if (body.requiredBackend !== undefined && body.requiredBackend !== (deps.hostConfig.sessionBackend ?? "direct"))
         throw new SessionError("Required session backend is unavailable", 409);
@@ -472,19 +483,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         void reply.code(200);
         return existing;
       }
-      if (body.initialPrompt !== undefined) {
+      if (body.initialPrompt !== undefined || body.taskMcp !== undefined) {
         const def = deps.registry.resolved(agent);
         const extra = asStringArray(body.extraArgs);
         if (deps.hostConfig.sessionBackend !== "tmux" || !def || (body.extraArgs !== undefined && !extra)
           || !promptHarness(def.cmd, [...def.args, ...(extra ?? [])]))
           throw new SessionError("Unsupported interactive prompt configuration", 400);
-        if (typeof body.initialPrompt !== "string" || !body.initialPrompt.length || body.initialPrompt.includes("\0")
-          || Buffer.byteLength(body.initialPrompt) > 96 * 1024)
+        if (body.initialPrompt !== undefined && (typeof body.initialPrompt !== "string" || !body.initialPrompt.length || body.initialPrompt.includes("\0")
+          || Buffer.byteLength(body.initialPrompt) > 96 * 1024))
           throw new SessionError("Invalid initial prompt", 400);
       }
       if(body.taskMcp!==undefined) {
         const binding=body.taskMcp;
-        if(!body.initialPrompt || !object(binding) || (binding.delivery!==undefined && binding.delivery!=="pi-v1") || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
+        if(!object(binding) || (binding.delivery!==undefined && binding.delivery!=="pi-v1") || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
           || !Array.isArray(binding.servers) || !binding.servers.every(s=>object(s)&&toolName(s.name)&&typeof s.url==="string"&&/^https?:\/\//.test(s.url))
           || (binding.tools!==undefined && !(Array.isArray(binding.tools)&&binding.tools.every(toolName)))
           || (binding.model!==undefined && (typeof binding.model!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,255}$/.test(binding.model))))

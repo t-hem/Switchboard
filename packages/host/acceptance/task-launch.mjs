@@ -49,8 +49,13 @@ async function until(fn,label) {
   for(let i=0;i<200;i++){try{const result=await fn();if(result)return result;}catch{}await delay(100);}
   throw Error("Timeout: "+label);
 }
+const intakeKey="fixture-shared-intake-key-for-rehearsal";
 async function api(port,route,token,body,method) {
-  const r = await fetch(origin(port)+route,{method:method??(body?"POST":"GET"),headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
+  const source = port===intakePort && (token===app ? "fixture" : Object.keys(clients).find(id=>clients[id]===token));
+  const headers = source ? {Authorization:"Bearer "+intakeKey,"X-Switchboard-Source":source} : {Authorization:"Bearer "+token};
+  if(source && body && (route==="/tasks" || route==="/sessions")) body={source,...body};
+
+  const r = await fetch(origin(port)+route,{method:method??(body?"POST":"GET"),headers:{...headers,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
   if(!r.ok) throw Object.assign(Error("HTTP "+r.status),{status:r.status,body:await r.json()}); return r.status===204?null:r.json();
 }
 const presence=Fastify(),events=[];
@@ -59,8 +64,8 @@ presence.post("/presence",async(req,reply)=>{
   events.push(req.body);return reply.code(204).send();
 });
 const presenceUrl=await presence.listen({port:0,host:"127.0.0.1"});
-const target = {agentDiscordPresence:{url:presenceUrl+"/presence",token:"fixture-presence"},port:targetPort, token:admin, sessionBackend:"tmux", tmux:{socketPath:socket,ownerId:owner}};
-const intake = {port:intakePort,token:admin,taskApplications:{fixture:app},taskGate:{cooldownMs:0},taskLaunch:{
+const target = {taskIntakeKey:intakeKey,agentDiscordPresence:{url:presenceUrl+"/presence",token:"fixture-presence"},port:targetPort, token:admin, sessionBackend:"tmux", tmux:{socketPath:socket,ownerId:owner}};
+const intake = {taskIntakeKey:intakeKey,port:intakePort,token:admin,taskApplications:{fixture:app},taskGate:{cooldownMs:0},taskLaunch:{
   hosts:{target:{url:origin(targetPort),token:admin}},applications:{fixture:{defaultProfile:"pi",
     profiles:Object.fromEntries(names.map(agent=>[agent,[{host:"target",workspace:"fixture",cwd:dir,agent}]]))}}}};
 const profiles=intake.taskLaunch.applications.fixture.profiles;
@@ -82,7 +87,7 @@ try {
   await until(()=>api(intakePort,"/health",admin),"intake");
   const instructions = '--version\n@private-file\n"quoted" \u001b[2J \u0000 \r\n雪 $(touch executed) `touch executed`;';
   const context = { nested: ["café", true, null], excerpt:"x".repeat(60000) };
-  const makeBody = profile => ({version:1,instructions,context,deduplication_key:"retry-"+profile,execution:{workspace:"fixture",profile}});
+  const makeBody = profile => ({harness:profile==="resident"?"pi":profile,model:"fixture/cheap",version:1,instructions,context,deduplication_key:"retry-"+profile,execution:{workspace:"fixture",profile}});
   function verifyPrompt(name) {
     const file = path.join(dir, "argv-"+name+".jsonl");
     const records = fs.readFileSync(file,"utf8").trimEnd().split("\n");
@@ -208,11 +213,13 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
       const {DatabaseSync}=await import("node:sqlite");
       const check=new DatabaseSync(path.join(dir,"intake","tasks.sqlite"),{readOnly:true});
       try{await until(()=>check.prepare("SELECT expires FROM launch_slots WHERE task=?").get(handle.id)?.expires===0,"release previous stage slot");}finally{check.close();}
-      const task=(await api(intakePort,"/sessions",app,{...external,prompt:"Start the local fixture.",idempotencyKey:"live-chat"})).id;
+      const task=(await api(intakePort,"/sessions",app,{...external,prompt:undefined,idempotencyKey:"live-chat"})).id;
       const details=await until(async()=>{const t=await api(intakePort,"/tasks/"+task,app);return t.status==="running"&&t;},"real managed Pi").catch(async err=>{throw Error(err.message+" "+JSON.stringify((await api(intakePort,"/tasks/"+task,app)).events));});
       session=details.attempts[0].session_id;
-      await until(()=>turns===1,"first Pi turn");
       const route="/tasks/"+task+"/sessions/"+session+"/deliveries";
+      assert.equal(turns,0);
+      await api(intakePort,route,app,{idempotencyKey:"first-turn",content:"Start the local fixture.",mode:"immediate"});
+      await until(()=>turns===1,"first Pi turn from delivery");
       const update={idempotencyKey:"posting-update",content,mode:"active"};
       const receipt=await api(intakePort,route,app,update);
       await delay(1800);
@@ -229,11 +236,11 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
     }finally{release();await fixture.close();}
   }
   // The worker has no taskApplications or taskLaunch configuration.
-  const genericBody = {id:"local-fixture-1",source:"new-client", harness:"codex", prompt:"Unregistered client fixture",
+  const genericBody = {id:"local-fixture-1",source:"new-client", harness:"codex", model:"fixture/cheap",
     mcpServers:[{name:"fixture", transport:"http", url:presenceUrl+"/mcp"}], idempotencyKey:"generic-retry"};
   const submit = async (status) => {
     const response = await fetch(origin(targetPort)+"/tasks", {method:"POST",
-      headers:{"Content-Type":"application/json"}, body:JSON.stringify(genericBody)});
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+intakeKey}, body:JSON.stringify(genericBody)});
     assert.equal(response.status,status);
     return response.json();
   };
@@ -242,14 +249,15 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
   assert.equal(duplicate.detail.taskId,genericId);
   assert.equal(duplicate.detail.externalId,genericBody.id);
   await until(async () => {
-    const response = await fetch(origin(targetPort)+"/tasks/"+genericId, {headers:{"X-Switchboard-Source":"new-client"}});
+    const response = await fetch(origin(targetPort)+"/tasks/"+genericId, {headers:{"X-Switchboard-Source":"new-client",Authorization:"Bearer "+intakeKey}});
     const task = await response.json();
     return task.status==="awaiting_result" && task.attempts.length===1;
   }, "unregistered client PTY");
   const genericArgv = JSON.parse(fs.readFileSync(path.join(dir,"worker","task-workspace","argv-codex.jsonl"),"utf8"));
-  assert.equal(genericArgv.at(-1),genericBody.prompt);
+  assert.ok(!genericArgv.includes("--"));
+  assert.ok(genericArgv.includes("fixture/cheap"));
   assert.ok(genericArgv.some(arg=>arg.includes("mcp_servers.fixture=")));
-  console.log("PASS unregistered keyless client, default workspace, requested MCP and one tmux launch across retry");
+  console.log("PASS authenticated new source without an initial prompt, default workspace, requested MCP and one tmux launch across retry");
   console.log("PASS exact initial argv for four harness fixtures, prompt cleanup, stable PTY after restart, deduplicated retry and exit reconciliation");
 } finally {
   if(session)await api(targetPort,"/sessions/"+session,admin,undefined,"DELETE").catch(()=>{});

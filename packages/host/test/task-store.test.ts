@@ -50,3 +50,13 @@ test("existing submissions keep their retry keys when external IDs are added", t
     assert.equal(retry.detail?.externalId,"external");
   } finally { reopened.close(); }
 });
+
+test("the source filter includes historical sources outside the current page", () => {
+  const store = new TaskStore(":memory:");
+  try {
+    store.submit("archived", {version:1, instructions:"earliest"});
+    for (let n=0;n<52;n++) store.submit("recent", {version:1, instructions:String(n)});
+    assert.ok(store.operator.list(Number.MAX_SAFE_INTEGER).every(task=>task.source==="recent"));
+    assert.deepEqual(store.operator.sources(),["archived","recent"]);
+  } finally { store.close(); }
+});

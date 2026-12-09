@@ -32,7 +32,7 @@ test("managed chat receipts survive disconnection, lost acknowledgements and res
   const apps = { jobs: "jobs-secret", discord: "discord-secret", other: "other-secret" };
   async function register() {
     store.deliveries.registerAdapter(app, cfg);
-    await registerTaskIntake(app, apps, store, cfg);
+    await registerTaskIntake(app, "shared", store, cfg);
   }
   async function tick() {
     await store
@@ -61,10 +61,14 @@ test("managed chat receipts survive disconnection, lost acknowledgements and res
     const { id } = store.accept("jobs", { version: 1, instructions: "test" });
     await tick();
     const route = "/tasks/" + id + "/sessions/pty/deliveries";
+    const headers=(auth:string)=>{
+      const source=Object.entries(apps).find(([,token])=>token===auth)?.[0];
+      return source ? {"authorization":"Bearer shared","x-switchboard-source":source} : {authorization:"Bearer "+auth};
+    };
     const post = (url: string, auth: string, payload: Record<string, unknown>) =>
-      app.inject({ method: "POST", url, headers: { authorization: "Bearer " + auth }, payload });
+      app.inject({ method: "POST", url, headers: headers(auth), payload });
     const get = (id: string, auth = apps.jobs) =>
-      app.inject({ method: "GET", url: route + "/" + id, headers: { authorization: "Bearer " + auth } });
+      app.inject({ method: "GET", url: route + "/" + id, headers: headers(auth) });
     const claim = (idle: boolean) => post("/task-delivery/claim", token, { idle });
     const body = { mode: "active", idempotencyKey: "active-1", content: "/quit\n\u001b snow 雪" };
     assert.equal((await post(route, apps.other, body)).statusCode, 404);

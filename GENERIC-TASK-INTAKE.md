@@ -2,12 +2,35 @@
 
 ## Submit from a new application
 
-A tmux-backed Switchboard host accepts JSON at `POST /tasks`. New applications use the installed harnesses directly. Run this on the worker for a keyless submission:
+Every task request uses a shared application intake key, including requests on loopback. Use the HTTPS API origin on your tailnet. On this host it is `https://tom-ai-machine.mogera-pirate.ts.net:8443`. Set the following headers on a JSON submission:
 
-```sh
-curl -sS http://127.0.0.1:7777/tasks \
-  -H 'Content-Type: application/json' \
-  -d '{"source":"my-app","id":"inventory-001","harness":"pi","prompt":"List the files here and call report_result.","idempotencyKey":"inventory-1"}'
+```http
+Authorization: Bearer <taskIntakeKey>
+Content-Type: application/json
+```
+
+`POST /tasks` requires the JSON fields `source`, `harness` and `model`. The source is a 1–64 character label containing letters, digits, underscores or hyphens. Missing fields return HTTP 400 with a `missing` array. A missing Authorization header returns 400 and an incorrect bearer returns 401. This example shows all fields of the flat launch format:
+
+```json
+{
+  "source": "inventory",
+  "id": "audit-42",
+  "harness": "pi",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash",
+  "cwd": "/path/to/existing/workspace",
+  "label": "Inventory audit",
+  "prompt": "Look up the inventory and report your findings.",
+  "mcpServers": [
+    {
+      "name": "inventory",
+      "transport": "http",
+      "url": "http://127.0.0.1:7780/mcp",
+      "headers": { "Authorization": "Bearer <upstream-service-token>" }
+    }
+  ],
+  "tools": ["lookup_inventory"],
+  "idempotencyKey": "inventory-audit-42"
+}
 ```
 
 The response is HTTP 202 with an `id`. Poll `GET /tasks/{id}` with the header `X-Switchboard-Source: my-app` for status and results. An optional request `id` is the sending application’s external ID (a nonblank string up to 256 characters). Reusing that ID or the idempotency key within the same source returns HTTP 409 before another launch or JEV call. This applies even after completion. Requests without either identifier have no identity-based deduplication. Invalid JSON or an invalid envelope returns HTTP 400. Cooldowns, concurrency and optional JEV evaluation still run before launch.
@@ -20,11 +43,13 @@ A duplicate response includes the original identifiers:
 
 `detail.externalId` is null when the original submission omitted `id`. `sessionId` is the latest linked PTY session ID, or null before a PTY is linked. Changed content with a reused identifier also returns 409 and identifies the original record. If the two supplied identifiers refer to different tasks, the detail identifies the external-ID match. The existing receipt endpoint remains available for lookup by idempotency key.
 
-Both flat launch envelopes and version 1 instruction envelopes accept a source label in the JSON or the `X-Switchboard-Source` header. Omitting both uses the shared label `external`. A label groups history and scopes retries. Generic callers that use the same label share that task namespace. Existing credential-bound source names are reserved. New labels need no registration.
+Supply the source in the submission body. On task reads, receipt lookups, stop requests and follow-up deliveries, send `X-Switchboard-Source` alongside the same bearer. The Tasks source filter lists distinct sources from the selected host’s complete stored task history.
 
-Flat requests can specify the harness, model, prompt, existing worker cwd, HTTP MCP servers and tool names. The receiving host runs the task and defaults cwd to `SWITCHBOARD_DIR/task-workspace`. Use the shared `report_result` tool for explicit completion. Registered callers can still use their configured worker profiles, integrations and upstream completion tools.
+Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. Managed Pi sessions support a later API prompt. Look up the task and use the linked attempt’s `session_id`. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. Other harnesses currently support typing into the PTY manually. The `report_result` tool records final findings.
 
-Keyless intake accepts direct loopback requests to a loopback hostname from local applications. For other machines, set one host-wide `taskIntakeKey` of at least 24 characters and send it as `Authorization: Bearer <key>` over a trusted connection. Keep the administration token private. A reverse proxy must preserve the forwarding information.
+- [x] Enforce the shared intake credential and required source, harness and model. Verified all 122 host tests, mobile task history, a promptless real Pi receiving its first turn via the delivery API, and a later update across daemon restarts. Through the live HTTPS tailnet API, missing or incorrect credentials and missing fields produced the expected errors. The promptless smoke-test source appeared in history. The test session was closed and the four original tmux panes retained their process IDs.
+
+## Earlier implementation checkpoints
 
 - [x] Verify immediate duplicate conflicts on both task submission routes, across simultaneous requests and restarts, with and without a linked PTY. All 122 host tests and the isolated task-launch rehearsal passed. Verified schema migration and tmux pane continuity on tom-ai-machine.
 - [x] Verify a previously unknown app on a host with no application entries. A duplicate submission launched one tmux PTY with the requested harness, prompt and MCP configuration.

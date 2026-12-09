@@ -44,13 +44,16 @@ export async function verifyTaskViews({ intake, worker, token, taskId, setHost }
     await click("Tasks");
     await page.waitForFunction(
       () =>
-        document.body.innerText.includes("All applications") &&
+        document.body.innerText.includes("All sources") &&
         [...document.querySelectorAll("option")].some((o) => o.value === "fixture"),
     );
-    await page.select("select", "fixture");
-    await page.waitForFunction(() => document.querySelectorAll("select").length === 2);
-    await page.select("label:nth-of-type(2) select", "target");
-    await page.waitForFunction(() => document.querySelectorAll("select")[1]?.value === "target");
+    async function selectOption(value) {
+      const select = await page.waitForFunction(v => [...document.querySelectorAll("select")]
+        .find(s => [...s.options].some(o => o.value === v)), {}, value);
+      await select.asElement().select(value);
+    }
+    await selectOption("fixture");
+    await selectOption("target");
     await setHost();
     await click("fixture · running", false);
     await page.waitForFunction((id) => document.body.innerText.includes(id), {}, taskId);

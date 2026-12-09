@@ -12,11 +12,11 @@ test("intake audits each HTTP request and reserves capacity before calling JEV",
     return Response.json({ model: "fixture-version", answers: { launch: { type: "noul", noul: 0.1 } } });
   });
   const app = Fastify();
-  await registerTaskIntake(app, { jobs: "one", logs: "two" }, store);
+  await registerTaskIntake(app, "shared", store);
   t.after(async () => { await app.close(); await store.gate.drain(); store.close(); });
   const post = (token: string, instructions: string, key: string) => app.inject({
-    method: "POST", url: "/tasks", headers: { authorization: "Bearer " + token },
-    payload: { version: 1, instructions, deduplication_key: key },
+    method: "POST", url: "/tasks", headers: { authorization: token === "invalid" ? "Bearer invalid" : "Bearer shared" },
+    payload: { source:token, harness:"pi",model:"test",prompt:instructions,idempotencyKey:key },
   });
   await post("one", "draft", "a");
   store.gate.setEnabled(true);
@@ -64,10 +64,10 @@ test("JEV approval expires and a provider error leaves the task held", async () 
 test("external IDs reject duplicate HTTP submissions per application before launch", async t => {
   const app = Fastify();
   const store = new TaskStore(":memory:");
-  await registerTaskIntake(app, {first:"one",second:"two"},store);
+  await registerTaskIntake(app, "shared",store);
   t.after(async()=>{await app.close(); await store.gate.drain(); store.close();});
   const post=(token:string,payload:Record<string, unknown>)=>app.inject({
-    method:"POST",url:"/tasks",headers:{authorization:"Bearer "+token},payload});
+    method:"POST",url:"/tasks",headers:{authorization:"Bearer shared"},payload:{...payload,source:token==="one"?"first":"second",model:"test"}});
   const payload={id:"stage-001",prompt:"Check the input",harness:"pi"};
   const first=await post("one",payload);
   assert.equal(first.statusCode,202);

@@ -66,10 +66,10 @@ test("a direct host cannot service a managed PTY and requests cannot supply perm
   const app = Fastify();
   const store = new TaskStore(":memory:");
   t.after(async () => { await app.close(); store.close(); });
-  await registerTaskIntake(app, {app:appToken}, store);
+  await registerTaskIntake(app, appToken, store);
   for (const fields of [{permissions:{write:false}}, {execution:{args:["--unsafe"]}}, {execution:{cwd:"/etc"}}]) {
     const response = await app.inject({method:"POST",url:"/tasks",headers:{authorization:"Bearer "+appToken},
-      payload:{version:1,instructions:"fixture",...fields}});
+      payload:{source:"app",harness:"pi",model:"test",version:1,instructions:"fixture",...fields}});
     assert.equal(response.statusCode,400);
   }
   const task = store.accept("app",{version:1,instructions:"fixture"});

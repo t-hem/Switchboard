@@ -8,7 +8,7 @@ export type LaunchRequest = {
   model?: string;
   cwd?: string;
   label?: string;
-  prompt: string;
+  prompt?: string;
   mcpServers?: HttpServer[];
   tools?: string[];
   idempotencyKey?: string;
@@ -31,7 +31,7 @@ export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
     ) ||
     (body.id !== undefined && !validExternalId(body.id)) ||
     !toolName(body.harness) ||
-    !text(body.prompt)
+    (body.prompt !== undefined && !text(body.prompt))
   )
     return;
   for (const k of ["label", "idempotencyKey"] as const)
@@ -86,7 +86,7 @@ export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
   return {
     version: 1,
     ...(id !== undefined ? {id} : {}),
-    instructions: prompt,
+    instructions: prompt ?? "",
     launch,
     ...(idempotencyKey ? { deduplication_key: idempotencyKey } : {}),
   };

@@ -7,7 +7,7 @@ export async function verifyClients({ api, until, intakePort, targetPort, dir, a
   const sources = Object.keys(clients);
   for (const source of sources) {
     const token = clients[source];
-    const submit = { version: 1, instructions: source === "jobs" ? "Prepare a draft" : "Investigate failures",
+    const submit = { harness:"pi", model:"fixture/cheap", version: 1, instructions: source === "jobs" ? "Prepare a draft" : "Investigate failures",
       context: source === "jobs" ? { posting: 123 } : { incident: "tts-0042" }, deduplication_key: "same-key" };
     const create = () => api(intakePort, "/tasks", token, submit);
     const submissions = await Promise.allSettled([create(), create()]);
