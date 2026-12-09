@@ -3,6 +3,7 @@ import type { TaskRequest } from "./intake.js";
 
 export type HttpServer = { name: string; transport: "http"; url: string; headers?: Record<string, string> };
 export type LaunchRequest = {
+  id?: string;
   harness: string;
   model?: string;
   cwd?: string;
@@ -20,12 +21,15 @@ export const toolName = (v: unknown): v is string =>
   typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v);
 const text = (v: unknown): v is string => typeof v === "string" && !!v.trim() && !v.includes("\0");
 
+export const validExternalId = (v: unknown): v is string => text(v) && v.length <= 256;
+
 export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
   if (
     !object(body) ||
     !Object.keys(body).every((k) =>
-      ["harness", "model", "cwd", "label", "prompt", "mcpServers", "tools", "idempotencyKey"].includes(k),
+      ["id", "harness", "model", "cwd", "label", "prompt", "mcpServers", "tools", "idempotencyKey"].includes(k),
     ) ||
+    (body.id !== undefined && !validExternalId(body.id)) ||
     !toolName(body.harness) ||
     !text(body.prompt)
   )
@@ -78,9 +82,10 @@ export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
       }
     }
   }
-  const { prompt, idempotencyKey, ...launch } = body as LaunchRequest;
+  const { id, prompt, idempotencyKey, ...launch } = body as LaunchRequest;
   return {
     version: 1,
+    ...(id !== undefined ? {id} : {}),
     instructions: prompt,
     launch,
     ...(idempotencyKey ? { deduplication_key: idempotencyKey } : {}),

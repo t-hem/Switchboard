@@ -10,8 +10,13 @@ export async function verifyClients({ api, until, intakePort, targetPort, dir, a
     const submit = { version: 1, instructions: source === "jobs" ? "Prepare a draft" : "Investigate failures",
       context: source === "jobs" ? { posting: 123 } : { incident: "tts-0042" }, deduplication_key: "same-key" };
     const create = () => api(intakePort, "/tasks", token, submit);
-    const [first, retry] = await Promise.all([create(), create()]);
-    assert.equal(first.id, retry.id);
+    const submissions = await Promise.allSettled([create(), create()]);
+    const accepted = submissions.filter(r=>r.status==="fulfilled");
+    assert.equal(accepted.length,1);
+    const first = accepted[0].value;
+    const conflict = submissions.find(r=>r.status==="rejected").reason;
+    assert.equal(conflict.status,409);
+    assert.equal(conflict.body.detail.taskId,first.id);
     assert.equal((await api(intakePort,"/task-receipts/same-key",token)).id,first.id);
     await assert.rejects(api(intakePort,"/task-receipts/same-key",admin),/401/);
     const lookup = () => api(intakePort, "/tasks/" + first.id, token);
@@ -32,7 +37,7 @@ export async function verifyClients({ api, until, intakePort, targetPort, dir, a
     assert.ok(held.events.some(e=>e.kind.includes("concurrency")));
     assert.ok((await call("report_result",{findings:source+" fixture finished"})).result);
     await until(async()=>!(await api(targetPort,"/sessions",admin)).some(s=>s.id===sid),"fixture teardown");
-    assert.equal((await create()).id,first.id);
+    await assert.rejects(create(), e=>e.status===409 && e.body.detail.taskId===first.id && e.body.detail.sessionId===sid);
     assert.equal((await lookup()).result.findings,source+" fixture finished");
     await assert.rejects(api(intakePort,"/tasks/"+first.id,clients[sources.find(other=>other!==source)]),/404/);
   }

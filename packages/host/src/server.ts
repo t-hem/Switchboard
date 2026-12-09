@@ -4,7 +4,7 @@ import type { Binding } from "./tasks/result-mcp.js";
 import path from "node:path";
 import { configDir } from "./config.js";
 import { promptHarness } from "./tasks/prompt.js";
-import { registerTaskIntake } from "./tasks/intake.js";
+import { acceptHttpTask, registerTaskIntake } from "./tasks/intake.js";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -451,11 +451,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       if(req.taskSource && taskStore) {
         const request=parseLaunchRequest(req.body);
         if(!request){taskStore.gate.record(req.taskSource,null,req.body,400,{error:"Invalid launch request"},"Invalid launch request");return reply.code(400).send({error:"Invalid launch request"});}
-        try {
-          const accepted=taskStore.accept(req.taskSource,request);
-          if(!accepted.created)taskStore.gate.record(req.taskSource,accepted.id,req.body,202,{id:accepted.id},"Duplicate request; existing task reused");
-          return reply.code(202).send({id:accepted.id});
-        } catch(e){if(object(e)&&e.statusCode===409)taskStore.gate.record(req.taskSource,null,req.body,409,{error:"Conflict"},"Idempotency conflict");throw e;}
+        const result = acceptHttpTask(taskStore, req.taskSource, request);
+        if (result.status === 409)
+          taskStore.gate.record(req.taskSource, result.body.detail.taskId, req.body, 409, result.body, result.body.error);
+        return reply.code(result.status).send(result.body);
       }
       const body = req.body ?? {};
       if (body.requiredBackend !== undefined && body.requiredBackend !== (deps.hostConfig.sessionBackend ?? "direct"))

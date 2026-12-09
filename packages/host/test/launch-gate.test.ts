@@ -29,7 +29,7 @@ test("intake audits each HTTP request and reserves capacity before calling JEV",
   await post("invalid", "secret", "x");
   assert.equal(calls, 1);
   const rows = store.gate.list().reverse();
-  assert.deepEqual(rows.map(r => r.http_status), [202,202,409,202,202,202,401]);
+  assert.deepEqual(rows.map(r => r.http_status), [202,409,409,202,202,202,401]);
   for (const [i, pattern] of [/JEV off/, /Duplicate/, /different content/, /concurrency/, /below threshold/, /cooldown/].entries()) {
     assert.match(String(rows[i]?.reason), pattern);
   }
@@ -59,4 +59,32 @@ test("JEV approval expires and a provider error leaves the task held", async () 
     assert.equal(short.lookup("alpha", task.id)?.status, "held");
     assert.match(String(short.gate.list()[0]?.reason), /JEV off.*deadline expired/);
   } finally { short.close(); }
+});
+
+test("external IDs reject duplicate HTTP submissions per application before launch", async t => {
+  const app = Fastify();
+  const store = new TaskStore(":memory:");
+  await registerTaskIntake(app, {first:"one",second:"two"},store);
+  t.after(async()=>{await app.close(); await store.gate.drain(); store.close();});
+  const post=(token:string,payload:Record<string, unknown>)=>app.inject({
+    method:"POST",url:"/tasks",headers:{authorization:"Bearer "+token},payload});
+  const payload={id:"stage-001",prompt:"Check the input",harness:"pi"};
+  const first=await post("one",payload);
+  assert.equal(first.statusCode,202);
+  const taskId=first.json().id;
+  for (const body of [payload,{...payload,prompt:"Changed"}]) {
+    const conflict=await post("one",body);
+    assert.equal(conflict.statusCode,409);
+    assert.deepEqual(conflict.json().detail,{taskId,externalId:payload.id,sessionId:null});
+  }
+  const keyed={...payload,id:"origin-id",idempotencyKey:"same-work"};
+  const keyedId=(await post("one",keyed)).json().id;
+  const reusedKey=await post("one",{...keyed,id:"new-id"});
+  assert.equal(reusedKey.statusCode,409);
+  assert.deepEqual(reusedKey.json().detail,{taskId:keyedId,externalId:"origin-id",sessionId:null});
+  assert.equal(store.lookup("first",taskId)?.externalId,payload.id);
+  const second=await post("two",payload);
+  assert.equal(second.statusCode,202);
+  assert.notEqual(second.json().id,taskId);
+  assert.equal((await post("one",{...payload,id:" "})).statusCode,400);
 });

@@ -7,10 +7,18 @@ A tmux-backed Switchboard host accepts JSON at `POST /tasks`. New applications u
 ```sh
 curl -sS http://127.0.0.1:7777/tasks \
   -H 'Content-Type: application/json' \
-  -d '{"source":"my-app","harness":"pi","prompt":"List the files here and call report_result.","idempotencyKey":"inventory-1"}'
+  -d '{"source":"my-app","id":"inventory-001","harness":"pi","prompt":"List the files here and call report_result.","idempotencyKey":"inventory-1"}'
 ```
 
-The response is HTTP 202 with an `id`. Poll `GET /tasks/{id}` with the header `X-Switchboard-Source: my-app` for status and results. An identical retry with the same source and key returns the same ID. Invalid JSON or an invalid envelope returns HTTP 400. Cooldowns, concurrency and optional JEV evaluation still run before launch.
+The response is HTTP 202 with an `id`. Poll `GET /tasks/{id}` with the header `X-Switchboard-Source: my-app` for status and results. An optional request `id` is the sending application’s external ID (a nonblank string up to 256 characters). Reusing that ID or the idempotency key within the same source returns HTTP 409 before another launch or JEV call. This applies even after completion. Requests without either identifier have no identity-based deduplication. Invalid JSON or an invalid envelope returns HTTP 400. Cooldowns, concurrency and optional JEV evaluation still run before launch.
+
+A duplicate response includes the original identifiers:
+
+```json
+{"error":"Duplicate task","detail":{"taskId":"switchboard-task-id","externalId":"inventory-001","sessionId":null}}
+```
+
+`detail.externalId` is null when the original submission omitted `id`. `sessionId` is the latest linked PTY session ID, or null before a PTY is linked. Changed content with a reused identifier also returns 409 and identifies the original record. If the two supplied identifiers refer to different tasks, the detail identifies the external-ID match. The existing receipt endpoint remains available for lookup by idempotency key.
 
 Both flat launch envelopes and version 1 instruction envelopes accept a source label in the JSON or the `X-Switchboard-Source` header. Omitting both uses the shared label `external`. A label groups history and scopes retries. Generic callers that use the same label share that task namespace. Existing credential-bound source names are reserved. New labels need no registration.
 
@@ -18,6 +26,7 @@ Flat requests can specify the harness, model, prompt, existing worker cwd, HTTP 
 
 Keyless intake accepts direct loopback requests to a loopback hostname from local applications. For other machines, set one host-wide `taskIntakeKey` of at least 24 characters and send it as `Authorization: Bearer <key>` over a trusted connection. Keep the administration token private. A reverse proxy must preserve the forwarding information.
 
+- [x] Verify immediate duplicate conflicts on both task submission routes, across simultaneous requests and restarts, with and without a linked PTY. All 122 host tests and the isolated task-launch rehearsal passed. Verified schema migration and tmux pane continuity on tom-ai-machine.
 - [x] Verify a previously unknown app on a host with no application entries. A duplicate submission launched one tmux PTY with the requested harness, prompt and MCP configuration.
 - [x] Activate generic intake on tom-ai-machine. Verified keyless, shared-key and registered receipt lookup, rejection of a malformed submission, and survival of the four existing tmux sessions. All 120 host tests and the isolated task-launch rehearsal passed.
 
@@ -46,7 +55,7 @@ Commit each checked step with its verification result here. Keep Resume here cur
 
 - [x] T0. Write this design and implementation runbook. Checked the example requests against the proposed envelope and identified the existing host session API as the launch boundary.
 - [x] T1. Put the versioned schema, examples and contract tests together. Require meaningful instructions, bound request size, and accept arbitrary JSON object keys inside context. Authenticate the application and authorize lookup by owner. Test missing fields, unsupported versions, both fixture clients and a new context field accepted without a server change.
-- [x] T2. Add a durable task store with task ID, caller identity, request, status, attempt/session links, events and result. Record acceptance before dispatch. Scope deduplication keys to the caller, return the existing task for identical retries and report a conflict for incompatible reuse. Test concurrent requests, process restart, and two callers using the same key.
+- [x] T2. Add a durable task store with task ID, caller identity, request, status, attempt/session links, events and result. Record acceptance before dispatch. Scope deduplication keys and external IDs to the caller and return HTTP 409 with the original identifiers on reuse. Test concurrent requests, process restart, and two callers using the same key.
 - [x] T3. Gate every launch, including child tasks and escalation. Atomically reserve capacity, check relevant existing work, enforce configured concurrency, deadlines and cooldowns. Put the proposed JEV decision immediately before provisioning and record its reason. If a required gate is unavailable, leave the task pending with a visible reason. Set operational thresholds with the owner before enabling automated dispatch. Advertise token limits only for profiles where consumption can be measured and bounded.
 - [x] T4. Resolve requested host, profile and workspace against server-owned allowlists. Use configured low-cost defaults and permitted fallback profiles. Persist a stable attempt key before invoking POST /sessions. Reconcile ambiguous create outcomes against the selected host before retry or fallback. Test crashes around creation, host unavailability and persistent tmux reattachment. Reject requested permission restrictions that the chosen runtime cannot enforce.
 - [x] T5. Add initial prompt delivery per supported harness. Serialize instructions and structured context, use literal argv or a private prompt file when supported, and use a harness-confirmed ready point for interactive input. Test multiline text, quotes, control characters, Unicode and large context. Record a capability matrix for Codex, Claude Code, Vibe and Pi. Expose unsupported combinations before launch.

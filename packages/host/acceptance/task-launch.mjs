@@ -51,7 +51,7 @@ async function until(fn,label) {
 }
 async function api(port,route,token,body,method) {
   const r = await fetch(origin(port)+route,{method:method??(body?"POST":"GET"),headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
-  if(!r.ok) throw Error("HTTP "+r.status); return r.status===204?null:r.json();
+  if(!r.ok) throw Object.assign(Error("HTTP "+r.status),{status:r.status,body:await r.json()}); return r.status===204?null:r.json();
 }
 const presence=Fastify(),events=[];
 presence.post("/presence",async(req,reply)=>{
@@ -121,7 +121,7 @@ try {
   worker=start("worker",target); controller=start("intake",intake);
   await until(()=>api(targetPort,"/health",admin),"restarted target");
   await until(()=>api(intakePort,"/health",admin),"restarted intake");
-  assert.equal((await api(intakePort,"/tasks",app,body)).id,id);
+  await assert.rejects(api(intakePort,"/tasks",app,body), e=>e.status===409 && e.body.detail.taskId===id && e.body.detail.sessionId===session);
   assert.equal((await api(targetPort,"/sessions/"+session,admin)).pid,original.pid);
   const stream = new WebSocket(`ws://127.0.0.1:${targetPort}/sessions/${session}/stream?token=${admin}&clientId=t4-fixture`);
   let output = "";
@@ -144,7 +144,7 @@ try {
   const external = {harness:"pi",model:"fixture/cheap",prompt:"Read the fixture stage",label:"fixture:assemble",
     tools:[],idempotencyKey:"stage-retry"};
   const handle = await api(intakePort,"/sessions",app,external);
-  assert.equal((await api(intakePort,"/sessions",app,external)).id,handle.id);
+  await assert.rejects(api(intakePort,"/sessions",app,external), e=>e.status===409 && e.body.detail.taskId===handle.id);
   const stage=await until(async()=>{const v=await api(intakePort,"/tasks/"+handle.id,app);return v.status==="running"&&v;},"flat request launch");
   const stageId=stage.attempts[0].session_id;
   const child=await api(targetPort,"/sessions/"+stageId,admin);
@@ -229,16 +229,18 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
     }finally{release();await fixture.close();}
   }
   // The worker has no taskApplications or taskLaunch configuration.
-  const genericBody = {source:"new-client", harness:"codex", prompt:"Unregistered client fixture",
+  const genericBody = {id:"local-fixture-1",source:"new-client", harness:"codex", prompt:"Unregistered client fixture",
     mcpServers:[{name:"fixture", transport:"http", url:presenceUrl+"/mcp"}], idempotencyKey:"generic-retry"};
-  const submit = async () => {
+  const submit = async (status) => {
     const response = await fetch(origin(targetPort)+"/tasks", {method:"POST",
       headers:{"Content-Type":"application/json"}, body:JSON.stringify(genericBody)});
-    assert.equal(response.status,202);
-    return (await response.json()).id;
+    assert.equal(response.status,status);
+    return response.json();
   };
-  const genericId = await submit();
-  assert.equal(await submit(),genericId);
+  const genericId = (await submit(202)).id;
+  const duplicate = await submit(409);
+  assert.equal(duplicate.detail.taskId,genericId);
+  assert.equal(duplicate.detail.externalId,genericBody.id);
   await until(async () => {
     const response = await fetch(origin(targetPort)+"/tasks/"+genericId, {headers:{"X-Switchboard-Source":"new-client"}});
     const task = await response.json();

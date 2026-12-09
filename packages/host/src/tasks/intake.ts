@@ -1,21 +1,27 @@
 import type {Deliveries} from "./deliveries.js";
 import type {TaskLaunch} from "./routing.js";
-import { parseLaunchRequest, type LaunchRequest } from "./launch-request.js";
+import { parseLaunchRequest, validExternalId, type LaunchRequest } from "./launch-request.js";
 import type { FastifyInstance } from "fastify";
 import type { LaunchGate } from "./gate.js";
 import { bearerToken, tokenMatches } from "../auth.js";
 
 export type TaskRequest = {
   version: 1;
-  launch?: Omit<LaunchRequest,"prompt"|"idempotencyKey">;
+  id?: string;
+  launch?: Omit<LaunchRequest,"prompt"|"idempotencyKey"|"id">;
   instructions: string;
   execution?: { profile?: string; host?: string; workspace?: string };
   context?: Record<string, unknown>;
   deduplication_key?: string;
 };
 
+export type DuplicateDetail = { taskId: string; externalId: string | null; sessionId: string | null };
+export class TaskConflict extends Error {
+  readonly statusCode = 409;
+  constructor(message: string, readonly detail: DuplicateDetail) { super(message); }
+}
 export interface TaskRepository {
-  accept(source: string, request: TaskRequest): { id: string; created: boolean };
+  accept(source: string, request: TaskRequest): { id: string; created: true } | { id: string; created: false; detail: DuplicateDetail };
   gate?: LaunchGate;
   deliveries?: Deliveries;
   receipt?(source:string,key:string):unknown;
@@ -30,12 +36,26 @@ function isTask(body: unknown): body is TaskRequest {
     if (!Object.entries(fields.execution).every(([key, value]) => ["host", "workspace", "profile"].includes(key)
       && typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value))) return false;
   }
-  return Object.keys(fields).every(key => ["version", "instructions", "context", "deduplication_key", "execution"].includes(key))
+  return Object.keys(fields).every(key => ["id", "version", "instructions", "context", "deduplication_key", "execution"].includes(key))
+    && (fields.id === undefined || validExternalId(fields.id))
     && fields.version === 1
     && typeof fields.instructions === "string" && fields.instructions.trim().length > 0
     && (fields.context === undefined || (fields.context !== null && typeof fields.context === "object" && !Array.isArray(fields.context)))
     && (fields.deduplication_key === undefined || (typeof fields.deduplication_key === "string"
       && fields.deduplication_key.trim().length > 0 && fields.deduplication_key.length <= 256));
+}
+
+type SubmissionReply = {status: 202; body: {id: string}} |
+  {status: 409; body: {error: string; detail: DuplicateDetail}};
+export function acceptHttpTask(store: TaskRepository, source: string, request: TaskRequest): SubmissionReply {
+  try {
+    const result = store.accept(source, request);
+    if (result.created) return {status: 202, body: {id: result.id}};
+    return {status: 409, body: {error: "Duplicate task", detail: result.detail}};
+  } catch (error) {
+    if (error instanceof TaskConflict) return {status: 409, body: {error: error.message, detail: error.detail}};
+    throw error;
+  }
 }
 
 function validGenericSource(source: unknown, applications: Record<string, string>): source is string {
@@ -69,9 +89,8 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       const result = JSON.parse(payload);
       const source = req.taskSource;
       const status = reply.statusCode;
-      const reason = status === 202 ? (req.newTask ? "Received" : "Duplicate request; existing task reused")
-        : result.message ?? result.error ?? ("HTTP " + status);
-      if (!req.newTask || status !== 202) store.gate.record(source, result.id ?? null, source ? req.body : null, status, result, reason);
+      const reason = result.message ?? result.error ?? ("HTTP " + status);
+      if (!req.newTask || status !== 202) store.gate.record(source, result.detail?.taskId ?? result.id ?? null, source ? req.body : null, status, result, reason);
       return payload;
     });
     const deliveries=store.deliveries;
@@ -96,9 +115,9 @@ export function registerTaskIntake(app: FastifyInstance, applications: Record<st
       }
       const request = isTask(body) ? body : parseLaunchRequest(body);
       if (!request) return reply.code(400).send({ error: "invalid v1 task envelope" });
-      const { id, created } = store.accept(req.taskSource, request);
-      req.newTask = created;
-      return reply.code(202).send({ id });
+      const result = acceptHttpTask(store, req.taskSource, request);
+      req.newTask = result.status === 202;
+      return reply.code(result.status).send(result.body);
     });
     if(store.receipt) api.get<{Params:{key:string}}>("/task-receipts/:key",async(req,reply)=>
       store.receipt!(req.taskSource,req.params.key)??reply.code(404).send({error:"Unknown submission"}));

@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { TaskDispatcher } from "./dispatch.js";
 import type { TaskLaunch } from "./routing.js";
 import { LaunchGate, type GatePolicy } from "./gate.js";
-import type { TaskRequest } from "./intake.js";
+import { TaskConflict, type DuplicateDetail, type TaskRequest } from "./intake.js";
 
 export class TaskStore {
   private readonly db: DatabaseSync;
@@ -45,6 +45,13 @@ export class TaskStore {
         session_id TEXT, created_at INTEGER NOT NULL
       );
     `);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!this.db.prepare("PRAGMA table_info(tasks)").all().some(column => column.name === "external_id"))
+        this.db.exec("ALTER TABLE tasks ADD COLUMN external_id TEXT");
+      this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS tasks_source_external ON tasks(source,external_id) WHERE external_id IS NOT NULL");
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
     if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
       this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
     this.mcp = new ResultMcp(this.db, (source,request,link)=>this.accept(source,request,true,link));
@@ -62,28 +69,35 @@ export class TaskStore {
   accept(source: string, request: TaskRequest, audit = true, link?:Relation) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      if (request.deduplication_key !== undefined) {
-        const prior = this.db.prepare("SELECT id, request FROM tasks WHERE source=? AND retry_key=?")
-          .get(source, request.deduplication_key);
+      if (request.id !== undefined || request.deduplication_key !== undefined) {
+        const prior = this.db.prepare(`SELECT id,request,external_id FROM tasks
+          WHERE source=? AND (external_id=? OR retry_key=?)
+          ORDER BY (external_id IS ?) DESC LIMIT 1`)
+          .get(source, request.id ?? null, request.deduplication_key ?? null, request.id ?? null);
         if (prior) {
+          const session = this.db.prepare(`SELECT session_id FROM task_attempts
+            WHERE task_id=? AND session_id IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get(prior.id!);
+          const detail: DuplicateDetail = {taskId: String(prior.id),
+            externalId: prior.external_id === null ? null : String(prior.external_id),
+            sessionId: session ? String(session.session_id) : null};
           const relation=this.db.prepare("SELECT parent,attempt,kind FROM task_links WHERE task=?").get(prior.id!);
-          if ((relation?.parent !== link?.parent || relation?.attempt !== link?.attempt || relation?.kind !== link?.kind) || !isDeepStrictEqual(JSON.parse(String(prior.request)), request)) {
-            throw Object.assign(new Error("deduplication key already used with different content"), { statusCode: 409 });
-          }
+          if (relation?.parent !== link?.parent || relation?.attempt !== link?.attempt || relation?.kind !== link?.kind ||
+              !isDeepStrictEqual(JSON.parse(String(prior.request)), request))
+            throw new TaskConflict("Task ID or deduplication key already used with different content", detail);
           this.db.exec("COMMIT");
-          return { id: String(prior.id), created: false };
+          return { id: detail.taskId, created: false as const, detail };
         }
       }
       const id = randomUUID();
       const now = Date.now();
-      this.db.prepare("INSERT INTO tasks(id,source,request,retry_key,status,created_at) VALUES(?,?,?,?,'queued',?)")
-        .run(id, source, JSON.stringify(request), request.deduplication_key ?? null, now);
+      this.db.prepare("INSERT INTO tasks(id,source,request,retry_key,external_id,status,created_at) VALUES(?,?,?,?,?,'queued',?)")
+        .run(id, source, JSON.stringify(request), request.deduplication_key ?? null, request.id ?? null, now);
       this.db.prepare("INSERT INTO task_events(task_id,at,kind) VALUES(?,?,'accepted')").run(id, now);
       if(link) this.db.prepare("INSERT INTO task_links VALUES(?,?,?,?)").run(id,link.parent,link.attempt,link.kind);
       const auditId = audit ? this.gate.record(source, id, request, 202, { id }, "Received") : undefined;
       this.db.exec("COMMIT");
       if (auditId !== undefined) this.gate.check(auditId, source, id, request);
-      return { id, created: true };
+      return { id, created: true as const };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -99,7 +113,7 @@ export class TaskStore {
     const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND source=?").get(id, source);
     if (!row) return null;
     return {
-      id, source, request: redactHeaders(JSON.parse(String(row.request))), status: row.status, createdAt: row.created_at,
+      id, source, externalId: row.external_id, request: redactHeaders(JSON.parse(String(row.request))), status: row.status, createdAt: row.created_at,
       result: row.result === null ? null : JSON.parse(String(row.result)),
       parent: this.db.prepare("SELECT parent,attempt,kind FROM task_links WHERE task=?").get(id) ?? null,
       relatedTasks: this.db.prepare("SELECT task,kind FROM task_links WHERE parent=? ORDER BY rowid").all(id),
