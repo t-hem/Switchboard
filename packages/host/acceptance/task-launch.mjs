@@ -27,6 +27,7 @@ const children = new Set();
 const names = ["codex", "claude", "vibe", "pi"];
 for (const name of names) {
   fs.writeFileSync(path.join(dir, name), String.raw`#!${process.execPath}
+if (process.argv[2] === "--version") { console.log("fixture"); process.exit(0); }
 const fs = require("node:fs");
 fs.appendFileSync("argv-${name}.jsonl", JSON.stringify(process.argv.slice(2)) + "\n");
 ${name === "pi" ? 'import(' + JSON.stringify(path.resolve("packages/host/acceptance/fixtures/tmux-agent.mjs")) + ');' : ''}
@@ -244,7 +245,7 @@ import(require("node:url").pathToFileURL(process.argv[1]).href);`);
     assert.equal(response.status,status);
     return response.json();
   };
-  const genericId = (await submit(202)).id;
+  const genericId = (await submit(201)).id;
   const duplicate = await submit(409);
   assert.equal(duplicate.detail.taskId,genericId);
   assert.equal(duplicate.detail.externalId,genericBody.id);

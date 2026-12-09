@@ -30,9 +30,9 @@ export async function verifyClients({ api, until, intakePort, targetPort, dir, a
     const handoff = {profile:"pi",instructions:"Investigate further",context:{},key:"one"};
     assert.ok((await call("request_escalation",handoff)).error);
     await api(intakePort,"/task-approvals/"+approval.id,admin,{decision:"approved"},"PUT");
-    const child = (await call("request_escalation",handoff)).result.structuredContent.taskId;
+    const child = (await call("request_escalation",handoff)).error.data.taskId;
     const held = await api(intakePort,"/tasks/"+child,token);
-    assert.equal(held.status,"held");
+    assert.equal(held.status,"failed");
     assert.equal(held.attempts.length,0);
     assert.ok(held.events.some(e=>e.kind.includes("concurrency")));
     assert.ok((await call("report_result",{findings:source+" fixture finished"})).result);

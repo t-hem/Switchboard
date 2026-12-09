@@ -33,7 +33,11 @@ Content-Type: application/json
 }
 ```
 
-The response is HTTP 202 with an `id`. Poll `GET /tasks/{id}` with the header `X-Switchboard-Source: my-app` for status and results. An optional request `id` is the sending application’s external ID (a nonblank string up to 256 characters). Reusing that ID or the idempotency key within the same source returns HTTP 409 before another launch or JEV call. This applies even after completion. Requests without either identifier have no identity-based deduplication. Invalid JSON or an invalid envelope returns HTTP 400. Cooldowns, concurrency and optional JEV evaluation still run before launch.
+Task creation waits for the gate decision and worker acknowledgement. Both `POST /tasks` and the application-authenticated `POST /sessions` return **201 Created** with `{"id":"switchboard-task-id","sessionId":"worker-pty-id"}`. Use the task ID to poll `GET /tasks/{id}` for results. Processing the prompt can continue after the create response.
+
+The sending application owns retries. Capacity and cooldown failures return 429. A JEV denial returns 403. An unavailable gate or worker returns 503. A definite refusal creates a failed history entry and releases the external ID and idempotency key for a later attempt. If the worker connection breaks after a create was sent, Switchboard returns 502 with `outcome: "unknown"` and the task ID. Look up that task before retrying. Switchboard checks the original attempt and keeps its deduplication keys. A restart cannot launch a request that never reached its worker.
+
+The optional request `id` is the sending application's external ID (a nonblank string up to 256 characters). Reusing that ID or the idempotency key for an in-flight, launched or uncertain request within the same source returns HTTP 409. This also applies after successful completion. Requests without either identifier have no identity-based deduplication.
 
 A duplicate response includes the original identifiers:
 
@@ -45,9 +49,11 @@ A duplicate response includes the original identifiers:
 
 Supply the source in the submission body. On task reads, receipt lookups, stop requests and follow-up deliveries, send `X-Switchboard-Source` alongside the same bearer. The Tasks source filter lists distinct sources from the selected host’s complete stored task history.
 
-Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. Managed Pi sessions support a later API prompt. Look up the task and use the linked attempt’s `session_id`. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. Other harnesses currently support typing into the PTY manually. The `report_result` tool records final findings.
+Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. On workers with a supported adapter, use the task and session IDs from the create response for a later prompt. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. See the [verified harness versions and delivery mechanisms](FOLLOW-UP-DELIVERY.md#implementation-checkpoints). The `report_result` tool records final findings.
 
 - [x] Enforce the shared intake credential and required source, harness and model. Verified all 122 host tests, mobile task history, a promptless real Pi receiving its first turn via the delivery API, and a later update across daemon restarts. Through the live HTTPS tailnet API, missing or incorrect credentials and missing fields produced the expected errors. The promptless smoke-test source appeared in history. The test session was closed and the four original tmux panes retained their process IDs.
+
+- [x] Return the worker’s PTY ID on creation, record refusals in history and leave retries to the caller. Tested concurrent duplicates, gate rejection and worker restart using an isolated controller and tmux worker.
 
 ## Earlier implementation checkpoints
 

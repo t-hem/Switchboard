@@ -9,6 +9,7 @@ test("intake always checks its key and reports missing launch fields", async t =
   const rows = new Map();
   await registerTaskIntake(app, "shared", {
     accept(source, body) { rows.set(source,body); return {id:source,created:true}; },
+    async finishLaunch(_,id) { return {status:201,body:{id,sessionId:"pty"}}; },
     lookup(source,id) { return source===id ? rows.get(source) : null; },
   });
   const post = (payload:Record<string,unknown>, headers:Record<string,string>={authorization:"Bearer shared"})=>
@@ -17,7 +18,7 @@ test("intake always checks its key and reports missing launch fields", async t =
   assert.deepEqual((await post(body,{})).json().missing,["Authorization"]);
   assert.equal((await post(body,{authorization:"Bearer old-app-key"})).statusCode,401);
   assert.deepEqual((await post({})).json().missing,["source","harness","model"]);
-  assert.equal((await post(body)).statusCode,202);
+  assert.equal((await post(body)).statusCode,201);
   assert.equal(rows.get("new-app").instructions,"");
   assert.equal(rows.get("new-app").launch.model,"test");
   assert.equal((await post({...body,extra:true})).statusCode,400);

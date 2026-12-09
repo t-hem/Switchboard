@@ -71,9 +71,9 @@ export class TaskDispatcher {
       WHERE id=(SELECT min(id) FROM intake_history WHERE task=?)`).run(message, task);
   }
 
-  private hold(task: string, reason: string) {
+  private rejectLaunch(task: string, reason: string) {
     this.transaction(() => {
-      if (!this.db.prepare("UPDATE tasks SET status='held' WHERE id=? AND status='ready'").run(task).changes) return;
+      if (!this.db.prepare("UPDATE tasks SET status='failed' WHERE id=? AND status='ready'").run(task).changes) return;
       this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
       this.event(task, reason);
     });
@@ -149,60 +149,59 @@ export class TaskDispatcher {
       } catch { this.uncertain(task); }
     }
     this.expire();
-    const ready = this.db.prepare("SELECT id,source,request FROM tasks WHERE status='ready' ORDER BY created_at").all();
-    for (const row of ready) {
-      if (this.stopped) return;
-      // Registered callers without dispatch configuration retain the existing gate-only mode.
-      if (this.config.genericWorker?.reservedSources.includes(String(row.source)) &&
-          !Object.keys(this.config.applications).length) continue;
-      const task = String(row.id);
-      const request = JSON.parse(String(row.request)) as TaskRequest;
-      const generic = this.config.genericWorker;
-      const origin = generic && !generic.reservedSources.includes(String(row.source))
-        ? this.config.hosts[generic.host]?.url : this.config.mcpBaseUrl;
-      if(!origin) { this.hold(task,"Configure taskLaunch.mcpBaseUrl with the intake origin reachable from the target"); continue; }
-      const launch=request.launch;
-      const selectedHost=request.execution?.host??this.db.prepare("SELECT host FROM application_hosts WHERE source=?").get(row.source!)?.host;
-      const options = optionsFor(this.config, String(row.source), request).filter(o=>!selectedHost||o.host===selectedHost);
-      let reason = "No permitted launch profile matches this request";
-      for (const option of options) {
-        const target = this.config.hosts[option.host]!;
-        let delivery:Binding["delivery"];
-        try {
-          const health = await this.call(target, "/health");
-          if (!canLaunch(health, option) || !record(health) || health.taskMcpVersion!==1 || !Array.isArray(health.agents)
-            || (launch && !health.agents.some(a=>a.name===option.agent && a.promptHarness===launch.harness))) {
-            reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
-          }
-          const native = health.agents.find(a=>a.name===option.agent)?.deliveryAdapter;
-          if(isDeliveryAdapter(native)) delivery=native;
-          else if(health.piDeliveryVersion===1 && health.agents.some(a=>a.name===option.agent && a.promptHarness==="pi")) delivery="pi-v1";
-        } catch { reason = "Configured launch host unavailable"; continue; }
-        if (this.stopped) return;
-        const claim = this.claim(task, option, target.url, delivery);
-        if (!claim) {
-          this.expire();
-          break;
+
+  }
+
+  async launch(task:string) {
+    const row = this.db.prepare("SELECT source,request FROM tasks WHERE id=? AND status='ready'").get(task);
+    if (!row) return;
+    const request = JSON.parse(String(row.request)) as TaskRequest;
+    const generic = this.config.genericWorker;
+    const origin = generic && !generic.reservedSources.includes(String(row.source))
+      ? this.config.hosts[generic.host]?.url : this.config.mcpBaseUrl;
+    if(!origin) { this.rejectLaunch(task,"Configure taskLaunch.mcpBaseUrl with the intake origin reachable from the target"); return; }
+    const launch=request.launch;
+    const selectedHost=request.execution?.host??this.db.prepare("SELECT host FROM application_hosts WHERE source=?").get(row.source!)?.host;
+    const options = optionsFor(this.config, String(row.source), request).filter(o=>!selectedHost||o.host===selectedHost);
+    let reason = "No permitted launch profile matches this request";
+    for (const option of options) {
+      const target = this.config.hosts[option.host]!;
+      let delivery:Binding["delivery"];
+      try {
+        const health = await this.call(target, "/health");
+        if (!canLaunch(health, option) || !record(health) || health.taskMcpVersion!==1 || !Array.isArray(health.agents)
+          || (launch && !health.agents.some(a=>a.name===option.agent && a.promptHarness===launch.harness))) {
+          reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
         }
-        const {key,token}=claim;
-        const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
-        const binding:Binding={token,delivery,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
-        try {
-          const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
-            requiredBackend: "tmux", initialPrompt: launch ? (request.instructions || undefined) : initialPrompt(request), extraArgs: option.args ?? [], label: launch?.label ?? String(row.source) + " · " + task, idempotencyKey: key });
-          this.observe(task, key, session);
-        } catch (error) {
-          if (error instanceof SessionError) {
-            this.transaction(() => {
-              this.db.prepare("UPDATE tasks SET status='held' WHERE id=?").run(task);
-              this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
-              this.event(task, "Launch rejected by " + option.host + ": " + error.message);
-            });
-          } else this.uncertain(task);
-        }
+        const native = health.agents.find(a=>a.name===option.agent)?.deliveryAdapter;
+        if(isDeliveryAdapter(native)) delivery=native;
+        else if(health.piDeliveryVersion===1 && health.agents.some(a=>a.name===option.agent && a.promptHarness==="pi")) delivery="pi-v1";
+      } catch { reason = "Configured launch host unavailable"; continue; }
+      if (this.stopped) { this.rejectLaunch(task,"Launch worker stopping"); return; }
+      const claim = this.claim(task, option, target.url, delivery);
+      if (!claim) {
+        this.expire();
         break;
       }
-      this.hold(task, reason);
+      const {key,token}=claim;
+      const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
+      const binding:Binding={token,delivery,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
+      try {
+        const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
+          requiredBackend: "tmux", initialPrompt: launch ? (request.instructions || undefined) : initialPrompt(request), extraArgs: option.args ?? [], label: launch?.label ?? String(row.source) + " · " + task, idempotencyKey: key });
+        this.observe(task, key, session);
+      } catch (error) {
+        if (error instanceof SessionError) {
+          this.transaction(() => {
+            this.db.prepare("UPDATE tasks SET status='failed' WHERE id=?").run(task);
+            this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
+            this.db.prepare("UPDATE intake_history SET http_status=? WHERE id=(SELECT min(id) FROM intake_history WHERE task=?)").run(error.status,task);
+            this.event(task, "Launch rejected by " + option.host + ": " + error.message);
+          });
+        } else this.uncertain(task);
+      }
+      break;
     }
+    this.rejectLaunch(task, reason);
   }
 }

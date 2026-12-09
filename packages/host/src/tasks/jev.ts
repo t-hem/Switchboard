@@ -10,7 +10,7 @@ export function jevRequest(task: TaskRequest, recent: unknown) {
 }
 
 export async function evaluateJev(body: ReturnType<typeof jevRequest>, key: string | undefined, threshold: number, send = fetch) {
-  if (!key) return { allowed: false, reason: "JEV unavailable: missing OpenRouter credential", response: null };
+  if (!key) return { allowed: false, status:503, reason: "JEV unavailable: missing OpenRouter credential", response: null };
   const response = await send("https://openrouter.ai/api/v1/systemone", {
     method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
     body: JSON.stringify(body), signal: AbortSignal.timeout(30000), redirect: "error",
@@ -23,5 +23,5 @@ export async function evaluateJev(body: ReturnType<typeof jevRequest>, key: stri
   const allowed = valid && answer.noul >= threshold;
   const reason = valid ? `JEV probability ${answer.noul} ${allowed ? "meets" : "below"} threshold ${threshold}`
     : `JEV unavailable: ${response.ok ? "invalid answer" : "HTTP " + response.status}`;
-  return { allowed, reason, response: { status: response.status, body: payload } };
+  return { allowed, status:valid ? (allowed ? 200 : 403) : 503, reason, response: { status: response.status, body: payload } };
 }

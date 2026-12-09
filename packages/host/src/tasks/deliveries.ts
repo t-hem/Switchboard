@@ -11,7 +11,7 @@ type Target = { task: string; session: string };
 const reject = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 const view = "id,task,attempt,session,mode,state,reason,created";
 const adaptersSql = deliveryAdapters.map(name=>`'${name}'`).join(",");
-const closed = "('completed','cancelled','held','awaiting_result')";
+const closed = "('completed','cancelled','failed','held','awaiting_result')";
 export class Deliveries {
   constructor(private db: DatabaseSync) {
     db.exec(`CREATE TABLE IF NOT EXISTS deliveries(

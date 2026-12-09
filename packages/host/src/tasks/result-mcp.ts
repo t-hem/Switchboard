@@ -137,7 +137,7 @@ export class ResultMcp {
       source: string,
       request: TaskRequest,
       link: Relation,
-    ) => { id: string; created: boolean },
+    ) => Promise<{ id: string; created: boolean }>,
   ) {
     this.notifications = new OwnerNotifications(db);
     this.approvals = new Approvals(db);
@@ -345,13 +345,14 @@ export class ResultMcp {
                 params.arguments,
                 config?.applications[source]?.profiles ?? {},
               );
-              const accepted = this.acceptRelated(source, request, link);
+              const accepted = await this.acceptRelated(source, request, link);
               return answer({
                 content: [{ type: "text", text: accepted.id }],
                 structuredContent: { taskId: accepted.id },
               });
             } catch (e) {
-              return error(-32602, (e as Error).message);
+              const failure = error(-32602, (e as Error).message);
+              return object(e) && e.taskId ? {...failure,error:{...failure.error,data:{taskId:e.taskId}}} : failure;
             }
           }
           if (params.name === "request_approval") {

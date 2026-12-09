@@ -34,8 +34,8 @@ test("managed chat receipts survive disconnection, lost acknowledgements and res
     store.deliveries.registerAdapter(app, cfg);
     await registerTaskIntake(app, "shared", store, cfg);
   }
-  async function tick() {
-    await store
+  async function tick(task?:string) {
+    const worker = store
       .dispatcher(cfg, async (_host, route, data) => {
         if (!up) throw Error("disconnected");
         if (route === "/health")
@@ -53,13 +53,14 @@ test("managed chat receipts survive disconnection, lost acknowledgements and res
         }
         const session = { id: "pty", status: exited ? "exited" : "running", idempotencyKey: key };
         return data ? session : [session];
-      })
-      .tick();
+      });
+    if (task) await worker.launch(task);
+    else await worker.tick();
   }
   try {
     await register();
     const { id } = store.accept("jobs", { version: 1, instructions: "test" });
-    await tick();
+    await tick(id);
     const route = "/tasks/" + id + "/sessions/pty/deliveries";
     const headers=(auth:string)=>{
       const source=Object.entries(apps).find(([,token])=>token===auth)?.[0];

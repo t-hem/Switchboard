@@ -22,6 +22,7 @@ export class TaskConflict extends Error {
 }
 export interface TaskRepository {
   accept(source: string, request: TaskRequest): { id: string; created: true } | { id: string; created: false; detail: DuplicateDetail };
+  finishLaunch(source:string,id:string):Promise<{status:number;body:Record<string,unknown>}>;
   gate?: LaunchGate;
   deliveries?: Deliveries;
   receipt?(source:string,key:string):unknown;
@@ -45,19 +46,6 @@ function isTask(body: unknown): body is TaskRequest {
       && fields.deduplication_key.trim().length > 0 && fields.deduplication_key.length <= 256));
 }
 
-type SubmissionReply = {status: 202; body: {id: string}} |
-  {status: 409; body: {error: string; detail: DuplicateDetail}};
-export function acceptHttpTask(store: TaskRepository, source: string, request: TaskRequest): SubmissionReply {
-  try {
-    const result = store.accept(source, request);
-    if (result.created) return {status: 202, body: {id: result.id}};
-    return {status: 409, body: {error: "Duplicate task", detail: result.detail}};
-  } catch (error) {
-    if (error instanceof TaskConflict) return {status: 409, body: {error: error.message, detail: error.detail}};
-    throw error;
-  }
-}
-
 function validSource(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value) &&
     !Object.hasOwn(Object.prototype, value);
@@ -68,7 +56,7 @@ export function authorizeIntake(req: FastifyRequest, reply: FastifyReply, key?: 
   if (!key || !tokenMatches(key, bearerToken(req.headers.authorization)))
     return reply.code(401).send({error:"Invalid task intake bearer credential"});
 }
-export function submission(req: FastifyRequest, reply: FastifyReply, store: TaskRepository) {
+export async function submission(req: FastifyRequest, reply: FastifyReply, store: TaskRepository) {
   const fields = object(req.body) ? req.body : {};
   const {source, harness, model, ...rest} = fields;
   if (validSource(source)) req.taskSource = source;
@@ -83,9 +71,16 @@ export function submission(req: FastifyRequest, reply: FastifyReply, store: Task
     if (normalized) request = {...rest, instructions:normalized.instructions, launch:normalized.launch};
   } else request = parseLaunchRequest({...rest,harness,model});
   if (!request) return reply.code(400).send({error:"Invalid task envelope: check field names, types and values"});
-  const result = acceptHttpTask(store, source, request);
-  req.newTask = result.status === 202;
-  return reply.code(result.status).send(result.body);
+  try {
+    const result = store.accept(source,request);
+    if (!result.created) return reply.code(409).send({error:"Duplicate task",detail:result.detail});
+    req.newTask = true;
+    const launch = await store.finishLaunch(source,result.id);
+    return reply.code(launch.status).send(launch.body);
+  } catch (error) {
+    if (error instanceof TaskConflict) return reply.code(409).send({error:error.message,detail:error.detail});
+    throw error;
+  }
 }
 
 export function registerTaskIntake(app: FastifyInstance, key: string | undefined, store: TaskRepository, config?:TaskLaunch) {
@@ -105,7 +100,7 @@ export function registerTaskIntake(app: FastifyInstance, key: string | undefined
       const source = req.taskSource;
       const status = reply.statusCode;
       const reason = result.message ?? result.error ?? ("HTTP " + status);
-      if (!req.newTask || status !== 202) store.gate.record(source, result.detail?.taskId ?? result.id ?? null, source ? req.body : null, status, result, reason);
+      if (!req.newTask) store.gate.record(source, result.detail?.taskId ?? result.id ?? null, source ? req.body : null, status, result, reason);
       return payload;
     });
     const deliveries=store.deliveries;

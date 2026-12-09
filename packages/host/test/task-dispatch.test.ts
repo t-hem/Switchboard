@@ -37,7 +37,7 @@ test("fallback before create, lost acknowledgement and controller restart preser
   };
   try {
     const task = store.accept("app", {version:1,instructions:"demo"});
-    await Promise.all([store.dispatcher(config,call).tick(),store.dispatcher(config,call).tick()]);
+    await Promise.all([store.dispatcher(config,call).launch(task.id),store.dispatcher(config,call).launch(task.id)]);
     assert.equal(store.lookup("app",task.id)?.status,"reconciling");
     store.close(); store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 });
     const worker = store.dispatcher(config,call);
@@ -47,14 +47,14 @@ test("fallback before create, lost acknowledgement and controller restart preser
     assert.equal(result.attempts.length,1);
     assert.equal(result.attempts[0]?.session_id,"surviving-pty");
     assert.equal(result.attempts[0]?.host,"b");
-    assert.equal(store.lookup("app",store.accept("app",{version:1,instructions:"again"}).id)?.status,"held");
+    assert.equal(store.lookup("app",store.accept("app",{version:1,instructions:"again"}).id)?.status,"failed");
     session!.status="exited"; await worker.tick();
     assert.equal(store.lookup("app",task.id)?.status,"awaiting_result");
     const denied = store.accept("app",{version:1,instructions:"wrong route",execution:{host:"other"}});
-    await worker.tick();
+    await worker.launch(denied.id);
     assert.match(String(store.lookup("app",denied.id)?.events.at(-1)?.kind), /No permitted/);
     const offline = store.accept("app",{version:1,instructions:"offline",execution:{host:"a"}});
-    await worker.tick();
+    await worker.launch(offline.id);
     assert.match(String(store.lookup("app",offline.id)?.events.at(-1)?.kind), /unavailable/);
     assert.equal(creates,1);
   } finally { store.close(); rmSync(dir,{recursive:true,force:true}); }
@@ -76,8 +76,8 @@ test("a direct host cannot service a managed PTY and requests cannot supply perm
   await store.dispatcher(config,async (_target,route) => {
     assert.equal(route,"/health");
     return {sessionBackend:"direct",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
-  }).tick();
-  assert.equal(store.lookup("app",task.id)?.status,"held");
+  }).launch(task.id);
+  assert.equal(store.lookup("app",task.id)?.status,"failed");
   assert.equal(store.lookup("app",task.id)?.attempts.length,0);
 });
 
@@ -88,9 +88,9 @@ test("a tmux host without the prompt capability holds a task before any create",
     await store.dispatcher(config, async (_target, route) => {
       assert.equal(route, "/health");
       return {sessionBackend:"tmux", agents:[{name:"pi",available:true}]};
-    }).tick();
+    }).launch(task.id);
     const result = store.lookup("app",task.id);
-    assert.equal(result?.status,"held");
+    assert.equal(result?.status,"failed");
     assert.match(String(result?.events.at(-1)?.kind), /initial prompt delivery/);
     assert.equal(result?.attempts.length,0);
   } finally { store.close(); }
@@ -106,10 +106,12 @@ test("operator worker choice persists and explicit task hosts retain precedence"
     assert.equal(store.operator.routes(config)[0]?.selectedHost,"b");
     const implicit=store.accept("app",{version:1,instructions:"first"});
     const explicit=store.accept("app",{version:1,instructions:"second",execution:{host:"a"}});
-    await store.dispatcher(config,async(target,route,data)=>{
+    const worker = store.dispatcher(config,async(target,route,data)=>{
       if(route==="/health")return {taskMcpVersion:1,sessionBackend:"tmux",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
       return {id:target.url,idempotencyKey:(data as {idempotencyKey:string}).idempotencyKey,status:"running"};
-    }).tick();
+    });
+    await worker.launch(implicit.id);
+    await worker.launch(explicit.id);
     assert.equal(store.operator.detail(implicit.id)?.attempts[0]?.host,"b");
     assert.equal(store.operator.detail(explicit.id)?.attempts[0]?.host,"a");
     assert.equal(store.operator.select(config,"app",null),true);

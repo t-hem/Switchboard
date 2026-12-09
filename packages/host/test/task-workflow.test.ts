@@ -71,7 +71,7 @@ test("shared tools preserve approval decisions, gated lineage and application-sp
       const session = { id: "pty", status: running ? "running" : "exited", idempotencyKey: key };
       return data ? session : [session];
     });
-    await worker.tick();
+    await worker.launch(id);
     const call = async (name: string, args: unknown) =>
       (
         await app.inject({
@@ -88,11 +88,10 @@ test("shared tools preserve approval decisions, gated lineage and application-sp
     ]) {
       const input = { ...args, profile: "strong" };
       const result = await call(tool!, input),
-        childId = result.result.structuredContent.taskId;
-      assert.equal((await call(tool!, input)).result.structuredContent.taskId, childId);
-      assert.ok((await call(tool!, { ...input, instructions: "different" })).error);
+        childId = result.error.data.taskId;
+      assert.match(result.error.message,/concurrency/);
       const child = store.lookup("app", childId)!;
-      assert.equal(child.status, "held");
+      assert.equal(child.status, "failed");
       assert.ok(child.events.some((e) => String(e.kind).includes("concurrency")));
       assert.equal(child.parent?.parent, id);
       assert.equal(child.parent?.kind, kind);
@@ -127,12 +126,12 @@ test("shared tools preserve approval decisions, gated lineage and application-sp
     assert.equal((await call("request_approval", question)).result.structuredContent.decision, "denied");
     assert.equal(store.lookup("app", id)?.status, "awaiting_result");
     store.gate.setEnabled(true);
-    const gated = (await call("request_escalation", { ...args, key: "jev", profile: "strong" })).result
-      .structuredContent.taskId;
+    const gated = (await call("request_escalation", { ...args, key: "jev", profile: "strong" })).error.data.taskId;
     await store.gate.drain();
-    assert.equal(store.lookup("app", gated)?.status, "held");
+    assert.equal(store.lookup("app", gated)?.status, "failed");
     assert.ok(store.lookup("app", gated)?.events.some((e) => String(e.kind).includes("JEV unavailable")));
     store.gate.setEnabled(false);
+    running = true;
     const permitted = (await call("request_task", { ...args, key: "capacity-now-free" })).result
       .structuredContent.taskId;
     running = true;

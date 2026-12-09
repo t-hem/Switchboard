@@ -160,6 +160,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   if (generic || deps.hostConfig.taskIntakeKey || Object.keys(applications).length) {
     const { TaskStore } = await import("./tasks/store.js");
     const store = new TaskStore(path.join(configDir(), "tasks.sqlite"), process.env.OPENROUTER_API_KEY, deps.hostConfig.taskGate);
+    store.recoverIntake();
     taskStore = store;
     store.mcp.register(app,launchConfig);
     store.deliveries.registerAdapter(app,launchConfig);

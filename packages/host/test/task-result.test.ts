@@ -99,7 +99,7 @@ test("external MCP tools and explicit results are scoped to one durable attempt"
       }
       return [{ id: "pty", idempotencyKey: key, status }];
     });
-    await worker.tick();
+    await worker.launch(id);
     assert.ok(binding);
     assert.equal(binding.model, body.model);
     assert.ok(!JSON.stringify(store.lookup("app", id)).includes(externalSecret));
@@ -165,7 +165,7 @@ test("external MCP tools and explicit results are scoped to one durable attempt"
         binding = created.taskMcp;
         return { id: "pty-two", idempotencyKey: created.idempotencyKey, status: "running" };
       })
-      .tick();
+      .launch(next.id);
     const finalized = await rpc("jobs", "tools/call", { name: "finalize_resume" });
     assert.equal(finalized.json().result.content[0].text, "fixture task");
     assert.equal(store.lookup("app", next.id)?.status, "completed");

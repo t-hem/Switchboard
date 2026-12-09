@@ -15,6 +15,7 @@ import { TaskConflict, type DuplicateDetail, type TaskRequest } from "./intake.j
 export class TaskStore {
   private readonly db: DatabaseSync;
 
+  private worker?: TaskDispatcher;
   readonly deliveries:Deliveries;
   readonly operator:TaskOperator;
   readonly mcp: ResultMcp;
@@ -54,12 +55,57 @@ export class TaskStore {
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
     if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
       this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
-    this.mcp = new ResultMcp(this.db, (source,request,link)=>this.accept(source,request,true,link));
+    this.mcp = new ResultMcp(this.db, async (source,request,link)=>{
+      const accepted = this.accept(source,request,true,link);
+      if (accepted.created) {
+        const result = await this.finishLaunch(source,accepted.id);
+        if (result.status !== 201) throw Object.assign(Error(String(result.body.error)), {taskId:accepted.id});
+      }
+      return accepted;
+    });
     if(!this.db.prepare("PRAGMA table_info(task_stops)").all().some(c=>c.name==="last_sent"))
       this.db.exec("ALTER TABLE task_stops ADD COLUMN last_sent INTEGER NOT NULL DEFAULT 0");
     this.gate = new LaunchGate(this.db, key, policy, send);
     this.deliveries=new Deliveries(this.db);
     this.operator=new TaskOperator(this.db);
+    // Preserve the submitted identifiers in request JSON for history. Only a
+    // definitive pre-launch failure releases the unique active submission keys.
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS release_failed_keys AFTER UPDATE OF status ON tasks
+      WHEN NEW.status='failed' BEGIN UPDATE tasks SET external_id=NULL,retry_key=NULL WHERE id=NEW.id; END;
+      UPDATE tasks SET status='failed' WHERE status='held';`);
+  }
+
+  recoverIntake() {
+    this.db.exec(`BEGIN IMMEDIATE;
+      INSERT INTO task_events SELECT id,unixepoch()*1000,'Controller restarted before launch' FROM tasks WHERE status IN ('checking','queued','ready');
+      UPDATE intake_history SET reason='Controller restarted before launch'
+        WHERE id IN (SELECT min(h.id) FROM intake_history h JOIN tasks t ON t.id=h.task
+          WHERE t.status IN ('checking','queued','ready') GROUP BY t.id);
+      UPDATE launch_slots SET expires=0 WHERE task IN (SELECT id FROM tasks WHERE status IN ('checking','queued','ready'));
+      UPDATE tasks SET status='failed' WHERE status IN ('checking','queued','ready');
+      COMMIT;`);
+  }
+
+  async finishLaunch(source:string,id:string):Promise<{status:number;body:Record<string,unknown>}> {
+    await this.gate.wait(id);
+    if (this.worker) await this.worker.launch(id);
+    else if (this.db.prepare("UPDATE tasks SET status='failed' WHERE id=? AND status='ready'").run(id).changes) {
+      this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(id);
+      this.db.prepare("INSERT INTO task_events VALUES(?,?,'No launch worker configured')").run(id,Date.now());
+    }
+    const task = this.db.prepare(`SELECT status,
+      (SELECT session_id FROM task_attempts WHERE task_id=t.id ORDER BY rowid DESC LIMIT 1) AS sessionId,
+      (SELECT kind FROM task_events WHERE task_id=t.id ORDER BY rowid DESC LIMIT 1) AS reason,
+      (SELECT http_status FROM intake_history WHERE task=t.id ORDER BY id LIMIT 1) AS httpStatus
+      FROM tasks t WHERE source=? AND id=?`).get(source,id)!;
+    const sessionId = task.sessionId;
+    const reason = String(task.reason ?? "Launch unavailable");
+    const status = sessionId ? 201 : task.status === "reconciling" ? 502
+      : Number(task.httpStatus) >= 400 ? Number(task.httpStatus) : 503;
+    const body = sessionId ? {id,sessionId} : {id,error:reason, outcome:task.status === "reconciling" ? "unknown" : "failed"};
+    this.db.prepare("UPDATE intake_history SET http_status=?,reply=? WHERE id=(SELECT min(id) FROM intake_history WHERE task=?)")
+      .run(status,JSON.stringify(body),id);
+    return {status,body};
   }
 
   submit(source: string, request: TaskRequest): string {
@@ -90,11 +136,11 @@ export class TaskStore {
       }
       const id = randomUUID();
       const now = Date.now();
-      this.db.prepare("INSERT INTO tasks(id,source,request,retry_key,external_id,status,created_at) VALUES(?,?,?,?,?,'queued',?)")
+      this.db.prepare("INSERT INTO tasks(id,source,request,retry_key,external_id,status,created_at) VALUES(?,?,?,?,?,'checking',?)")
         .run(id, source, JSON.stringify(request), request.deduplication_key ?? null, request.id ?? null, now);
       this.db.prepare("INSERT INTO task_events(task_id,at,kind) VALUES(?,?,'accepted')").run(id, now);
       if(link) this.db.prepare("INSERT INTO task_links VALUES(?,?,?,?)").run(id,link.parent,link.attempt,link.kind);
-      const auditId = audit ? this.gate.record(source, id, request, 202, { id }, "Received") : undefined;
+      const auditId = audit ? this.gate.record(source, id, request, 0, null, "Checking launch") : undefined;
       this.db.exec("COMMIT");
       if (auditId !== undefined) this.gate.check(auditId, source, id, request);
       return { id, created: true as const };
@@ -105,7 +151,7 @@ export class TaskStore {
   }
 
   receipt(source:string,key:string){
-    return this.db.prepare("SELECT id,status FROM tasks WHERE source=? AND retry_key=?").get(source,key);
+    return this.db.prepare("SELECT id,status FROM tasks WHERE source=? AND coalesce(retry_key,json_extract(request,'$.deduplication_key'))=? ORDER BY rowid DESC LIMIT 1").get(source,key);
   }
 
   lookup(source: string, id: string) {
@@ -113,7 +159,7 @@ export class TaskStore {
     const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND source=?").get(id, source);
     if (!row) return null;
     return {
-      id, source, externalId: row.external_id, request: redactHeaders(JSON.parse(String(row.request))), status: row.status, createdAt: row.created_at,
+      id, source, externalId: row.external_id ?? JSON.parse(String(row.request)).id ?? null, request: redactHeaders(JSON.parse(String(row.request))), status: row.status, createdAt: row.created_at,
       result: row.result === null ? null : JSON.parse(String(row.result)),
       parent: this.db.prepare("SELECT parent,attempt,kind FROM task_links WHERE task=?").get(id) ?? null,
       relatedTasks: this.db.prepare("SELECT task,kind FROM task_links WHERE parent=? ORDER BY rowid").all(id),
@@ -140,7 +186,7 @@ export class TaskStore {
   }
 
   dispatcher(config: TaskLaunch, call?: ConstructorParameters<typeof TaskDispatcher>[3]) {
-    return new TaskDispatcher(this.db, config, () => this.gate.expireReservations(), call);
+    return this.worker = new TaskDispatcher(this.db, config, () => this.gate.expireReservations(), call);
   }
 
   close() { this.db.close(); }
