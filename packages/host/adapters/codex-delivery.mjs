@@ -1,0 +1,96 @@
+// One local TUI connection owns one app-server. Observe the actual conversation
+// selected by that client, including a thread start with an empty prompt.
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { WebSocketServer } from "ws";
+
+const [binary, ...args] = process.argv.slice(2);
+const dir = mkdtempSync("/tmp/switchboard-codex-");
+const socket = path.join(dir, "rpc");
+const options = [];
+const prompt = args.indexOf("--");
+const flags = prompt < 0 ? args : args.slice(0,prompt);
+for (let i = 0; i < flags.length; i += 2) {
+  if (flags[i] === "-c") options.push("-c", flags[i+1]);
+  if (flags[i] === "--profile") options.push("-c", "profile="+JSON.stringify(flags[i+1]));
+}
+const listener = http.createServer();
+const ws = new WebSocketServer({server:listener, path:"/rpc", maxPayload:128*1024*1024});
+let server, tui, retiring = false;
+async function post(op, body) {
+  const res = await fetch(process.env.SWITCHBOARD_DELIVERY_ORIGIN+"/task-delivery/"+op, {
+    method:"POST", redirect:"error", signal:AbortSignal.timeout(4000),
+    headers:{"content-type":"application/json", authorization:"Bearer "+process.env.SWITCHBOARD_MCP_TOKEN},
+    body:JSON.stringify(body)
+  });
+  if (!res.ok) throw Error(String(res.status));
+  return res.status === 204 ? null : res.json();
+}
+ws.on("connection", client => {
+  if (server) return client.close();
+  server = spawn(binary, ["app-server", "--stdio", ...options], {stdio:["pipe","pipe","inherit"]});
+  let startId, thread, busy = false, pending, outcome, polling = false;
+  const ready = () => thread && !busy && !retiring && client.readyState === 1;
+  const send = frame => server.stdin.write(JSON.stringify(frame)+"\n");
+  client.on("message", data => {
+    const frame = JSON.parse(data);
+    if (["thread/start","thread/resume","thread/fork"].includes(frame.method) && !frame.params?.ephemeral) {
+      if (startId !== undefined || thread || frame.method !== "thread/start") retiring = true;
+      else startId = frame.id;
+    }
+    if (frame.method === "turn/start") busy = true;
+    send(frame);
+  });
+  createInterface({input:server.stdout}).on("line", line => {
+    const frame = JSON.parse(line);
+    if (startId !== undefined && frame.id === startId && !frame.method) {
+      thread = frame.result?.thread?.id;
+      startId = undefined;
+    }
+    if (pending && frame.id === "sb-"+pending.id && !frame.method) {
+      if (frame.error) { outcome = "failed"; busy = false; }
+      return;
+    }
+    const p = frame.params;
+    if (p?.threadId === thread && thread) {
+      if (frame.method === "turn/started") busy = true;
+      if (frame.method === "turn/completed") busy = false;
+      if (pending && frame.method === "item/completed" && p.item?.type === "userMessage"
+          && p.item.clientId === pending.id) outcome = "delivered";
+    }
+    if (client.readyState === 1) client.send(line);
+  });
+  server.on("exit", () => client.close());
+  server.stdin.on("error", () => client.close());
+  const timer = setInterval(async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      if (pending && outcome) {
+        await post("ack", {id:pending.id,receipt:pending.receipt,outcome});
+        pending = outcome = undefined;
+      } else if (retiring) {
+        await post("retire", {});
+        clearInterval(timer);
+      } else if (!pending && ready()) {
+        pending = await post("claim", {idle:true});
+        if (pending && ready()) {
+          busy = true;
+          send({id:"sb-"+pending.id,method:"turn/start",params:{threadId:thread,
+            clientUserMessageId:pending.id,input:[{type:"text",text:pending.content,text_elements:[]}]}});
+        } else if (pending) outcome = "deferred";
+      }
+    } catch { /* Retry receipt writes; never replay a turn after an ambiguous send. */ }
+    finally { polling = false; }
+  },1000);
+  client.on("close", () => { clearInterval(timer); server.kill(); });
+});
+process.on("exit", () => { server?.kill(); rmSync(dir,{recursive:true,force:true}); });
+listener.listen(socket, () => {
+  tui = spawn(binary, ["--remote","unix://"+socket,...args], {stdio:"inherit"});
+  tui.on("exit", code => process.exit(code ?? 1));
+  tui.on("error", () => process.exit(1));
+});

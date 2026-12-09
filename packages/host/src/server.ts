@@ -1,4 +1,4 @@
-import { isDeliveryAdapter, vibePython } from "./tasks/adapters.js";
+import { harnessVersion, isDeliveryAdapter, vibePython } from "./tasks/adapters.js";
 import fs from "node:fs";
 import { object, toolName } from "./tasks/launch-request.js";
 import type { Binding } from "./tasks/result-mcp.js";
@@ -185,7 +185,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     agents: deps.registry.list().map(agent => {
       const def = deps.registry.resolved(agent.name);
       const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
-      const native = harness === "vibe" && vibePython(deps.registry.executablePath(agent.name) ?? "") ? "vibe-v1" : undefined;
+      const executable = deps.registry.executablePath(agent.name) ?? "";
+      const native = harness === "vibe" && vibePython(executable) && /\b3\.2\.1\b/.test(harnessVersion(executable)) ? "vibe-v1"
+        : harness === "codex" && /^codex-cli 0\.174\.0$/.test(harnessVersion(executable)) ? "codex-v1" : undefined;
       return harness ? { ...agent, promptHarness: harness, deliveryAdapter:native } : agent;
     }),
     taskHistory:!!taskStore, taskMcpVersion:1, piDeliveryVersion:1,

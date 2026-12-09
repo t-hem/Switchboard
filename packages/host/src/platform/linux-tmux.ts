@@ -185,6 +185,9 @@ export class LinuxTmuxBackend implements SessionBackend {
           if (!python || harness !== "vibe") throw Error("Vibe delivery launcher unavailable");
           executable = python;
           args = ["-I", adapterFile("vibe_delivery.py"), ...args];
+        } else if (taskMcp.delivery === "codex-v1" && harness === "codex") {
+          args = [adapterFile("codex-delivery.mjs"), executable, ...args];
+          executable = process.execPath;
         }
       }
       if (initialPrompt !== undefined) fs.writeFileSync(promptFile, initialPrompt, {flag:"wx",mode:0o600});
