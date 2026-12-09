@@ -231,6 +231,8 @@ Operators currently decide approvals through the host-admin HTTP API. A live age
 
 Live context delivery currently supports Pi. Codex, Claude Code, Vibe and pre-T8 sessions return a failed receipt when targeted. Their initial prompt paths continue to work. Detached browsers have no effect on delivery. Reattaching to the same surviving tmux process preserves its queue. Switching Pi to another conversation or reloading the extension retires the original chat adapter.
 
+Follow-up feasibility testing for the other harnesses is complete. The separate [delivery experiments](FOLLOW-UP-DELIVERY.md) record live Claude Code, Codex and Vibe results and which receipts a future adapter can verify.
+
 | Receipt | Meaning for the caller |
 | --- | --- |
 | queued | Switchboard has the content. Poll the receipt while the attempt is busy, paused or disconnected. |
