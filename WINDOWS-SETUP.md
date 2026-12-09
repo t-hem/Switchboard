@@ -4,26 +4,7 @@ You are on a **Windows machine** joining a Switchboard fleet. Your job is to get
 machine's **host daemon** built, running and served over the tailnet, then work the
 Windows verification checklist and report what breaks.
 
-Read [`switchboard-spec.md`](./switchboard-spec.md) before changing any code. Its §2
-"Non-goals" list is binding. Most of this task is setup and verification, not code —
-if you find yourself writing a feature, stop and report instead.
-
-## The fleet
-
-| Machine | OS | Role |
-|---|---|---|
-| `thomas-ai-machine` | Linux | Daemon **and** serves the web client (always-on) |
-| Laptop | Windows 11 | Daemon only |
-| `desktop-icu1edp` | Windows 10 | Daemon only |
-| Phone | — | Client only, no daemon |
-
-Tailnet is `tail0f855c.ts.net`. The web client lives at
-`https://thomas-ai-machine.tail0f855c.ts.net` — you do **not** build or serve the
-client on this machine, only the daemon.
-
-**This machine has never run this code.** Every Windows path in the daemon was written
-by reading node-pty's source, not by executing it. Assume you are the first to find
-the bugs, and read "When it breaks" below before you start guessing.
+The Windows daemon hosts interactive sessions through the direct PTY backend. Managed application tasks run on a Linux tmux worker. To connect a Windows host, build the host, expose its HTTP port through Tailscale Serve, and add its HTTPS URL and host token in the web client. Use `tailscale serve status` on the machine serving the web client to find the client URL.
 
 ## Rules you must not break
 
@@ -146,7 +127,7 @@ tailscale serve --bg --https=8443 7777
 tailscale serve status
 ```
 
-That yields `https://<machine>.tail0f855c.ts.net:8443`. Report that URL and the token
+That yields `https://<machine>.<tailnet>.ts.net:8443`. Report that URL and the token
 to Thomas so he can add the host.
 
 Nothing goes on `tailscale funnel` — this is tailnet-only.

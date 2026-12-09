@@ -1,19 +1,16 @@
 # Acceptance harnesses
 
-The spec verifies the daemon by hand rather than with a test framework (§8). These
-scripts automate those manual steps so a phase stays re-checkable later.
-
-They drive a **running daemon** over exactly the HTTP + WebSocket surface the browser
-client uses. Unit tests (`npm test`) cover the ring buffer and the ledger's
-PID-reuse guard; these cover everything else.
+Run the host unit and integration suite with `npm test`. The scripts below also exercise daemon HTTP and WebSocket routes, real PTYs and rendered terminals.
 
 | Script | Covers | Needs |
 |---|---|---|
 | `sessions.mjs` | Phase 1: auth, validation, spawn, input/output, resize, scrollback replay across a disconnect, multiple clients, exit codes, delete | a `bash` agent |
 | `orphans.mjs` | Daemon crash → orphan reconciliation → verified kill, and that a clean shutdown leaves nothing behind | a `bash` and a `survivor` agent |
-| `real-agent.mjs` | The spec's literal Phase 1 acceptance against a real Claude Code session, asserting on the *rendered screen* via a headless xterm | `claude` installed |
+| `real-agent.mjs` | Real Claude Code session, asserting on the *rendered screen* via a headless xterm | `claude` installed |
 | `idempotency.mjs` | Generic `idempotencyKey` on `POST /sessions`: duplicate reuses (200, one process), durable/absent keys spawn, invalid key rejected; starts its own daemon | nothing extra |
 | `restart.mjs` | Linux persistent sessions across SIGTERM/SIGKILL, crashes, owner/socket loss, offline CLI, and (with `--browser`) real Chromium attach/resize/takeover | tmux 3.2a+ and the owner service setup |
+| `task-launch.mjs` | Application launch, deduplication, results and two-daemon restart | Linux user systemd, tmux and built host |
+| `pi-mcp.mjs` | Managed MCP tools against a local model fixture | Installed Pi |
 
 ## Running them
 

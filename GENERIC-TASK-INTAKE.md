@@ -49,7 +49,7 @@ A duplicate response includes the original identifiers:
 
 Supply the source in the submission body. On task reads, receipt lookups, stop requests and follow-up deliveries, send `X-Switchboard-Source` alongside the same bearer. The Tasks source filter lists distinct sources from the selected host’s complete stored task history.
 
-Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. On workers with a supported adapter, use the task and session IDs from the create response for a later prompt. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. See the [verified harness versions and delivery mechanisms](FOLLOW-UP-DELIVERY.md#implementation-checkpoints). The `report_result` tool records final findings.
+Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. On workers with a supported adapter, use the task and session IDs from the create response for a later prompt. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. See the [verified harness versions and delivery mechanisms](FOLLOW-UP-DELIVERY.md#harness-support). The `report_result` tool records final findings.
 
 ## Tasks and results
 
@@ -68,11 +68,11 @@ The shared MCP tool `report_result` accepts `findings` and optional `artifacts`.
 
 ## Host configuration
 
-For local managed launches, configure the Linux tmux backend, install the requested harness, and set a machine-local `taskIntakeKey` distinct from the host administration token. Any source using the shared credential can submit. The source label groups requests and scopes lookups and retries. All holders of the shared key can supply a source label.
+For local managed launches, configure the Linux tmux backend, install the requested harness, and set a machine-local `taskIntakeKey` of at least 24 characters, distinct from the host administration token. Any source using the shared credential can submit. The source label groups requests and scopes lookups and retries. All holders of the shared key can supply a source label.
 
 The per-source `taskGate` defaults are `concurrency: 1`, `cooldownMs: 30000`, `deadlineMs: 300000` and JEV `threshold: 0.8`. The operator can toggle JEV in Settings and inspect the request, reply, local decision and JEV exchange there. Enabling JEV requires the intake service to have `OPENROUTER_API_KEY`. The host administration routes are `GET/PUT /task-gate`, `GET /task-gate/requests` and `GET /task-gate/requests/{id}`.
 
-For optional remote routing, configure `taskLaunch.hosts`, a worker-reachable `taskLaunch.mcpBaseUrl`, and source profiles under `taskLaunch.applications`. Configured profiles reference a host, workspace, absolute working directory and agent. They can restrict MCP destinations with `mcpUrls`, recognize successful upstream result tools with `resultTools`, and choose whether a completed temporary session closes. A compatible worker must advertise the requested harness in `GET /health`. See the [Linux deployment and recovery guide](LINUX-SESSIONS.md).
+For optional source-specific routing, declare the source under `taskApplications` before configuring its profile. Requests still authenticate with the shared intake key. Configure `taskLaunch.hosts`, a worker-reachable `taskLaunch.mcpBaseUrl`, and source profiles under `taskLaunch.applications`. Configured profiles reference a host, workspace, absolute working directory and agent. They can restrict MCP destinations with `mcpUrls`, recognize successful upstream result tools with `resultTools`, and choose whether a completed temporary session closes. A compatible worker must advertise the requested harness in `GET /health`. See the [Linux deployment and recovery guide](LINUX-SESSIONS.md).
 
 ## Optional application integrations
 

@@ -1,7 +1,7 @@
 # Browser acceptance
 
 These drive the **built client in a real Chromium** against **real daemons** — no
-mocks, no stubs. They cover the parts of the spec that otherwise need a human.
+mocks, no stubs. They exercise browser interactions end to end.
 
 - `ui.mjs` (phase 2, plus the desktop work of 2026-09-15): setup screen, session
   list, new-session modal, attaching to a terminal, typing into the pty, reflow on

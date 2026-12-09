@@ -16,10 +16,7 @@ mode sequences. Physical phone/Safari behavior remains a hardware check.
 ## Existing suites
 
 Use `nvm use` (or `nvm install` first) to select the pinned Node 22.23.2.
-`npm test` runs the cross-platform host suite. On Linux, run `npm run jobs:setup`
-once, then `npm run test:all` to cover both host and jobs. `npm run jobs:test`
-runs jobs alone. Both jobs entry points check the runtime before loading SQLite,
-so an unsupported Node version produces an actionable error.
+`npm test` runs the host suite. `npm run typecheck` checks both workspaces. After `npm run build -w @switchboard/host`, run `node packages/host/acceptance/task-launch.mjs` on Linux with systemd user services and tmux. It starts a disposable controller and worker and covers duplicate submissions, gates, restart recovery, approval and result reporting.
 
 The automated suites drive real daemons, real PTYs and a real browser, and they run
 on Linux. Beyond them, as of 2026-09-15: the Linux daemon runs under systemd and
@@ -39,7 +36,7 @@ Re-runnable at any time; see [Re-running the suites](#re-running-the-suites).
 
 | Area | Covered by |
 |---|---|
-| Ring buffer, claim state machine, orphan ledger incl. PID-reuse guard, kill escalation against fakes, both platforms' `ProcessOps` | `npm test` — 79 cases (one skipped on Windows) |
+| Ring buffer, claim state machine, orphan ledger incl. PID-reuse guard, kill escalation against fakes, both platforms' `ProcessOps` | `npm test` |
 | Spawn, input/output, resize, scrollback replay across a disconnect, exit codes, delete | `packages/host/acceptance/sessions.mjs` |
 | Daemon crash → orphan reconciliation → verified kill; clean shutdown leaves nothing | `packages/host/acceptance/orphans.mjs` |
 | A real Claude Code session, asserted on the rendered screen | `packages/host/acceptance/real-agent.mjs` |
@@ -48,7 +45,7 @@ Re-runnable at any time; see [Re-running the suites](#re-running-the-suites).
 | `/config/agents` contract, drift → diff → sync, install hints, availability flip | `packages/web/acceptance/agent-sync.mjs` |
 | Takeover, 403 for a non-claimant, lockout banner, take-back | `packages/web/acceptance/claim.mjs` |
 | PWA assets, service worker, phone layout, quick-key byte sequences, Ctrl-C, jump-to-latest, the drag scrollbar | `packages/web/acceptance/mobile.mjs` |
-| Jobs settings, schema, queue fencing, reviews, screening, records, submission gates | `npm run jobs:test` — 136 cases |
+| Application task launch and worker restart | `packages/host/acceptance/task-launch.mjs` |
 
 ---
 
@@ -281,7 +278,7 @@ to focus the input bar when the terminal is tapped, not to repair raw typing.
       needed as the primary way to scroll — whether it is intrusive enough over the
       terminal's right-hand column to be worth fading in on first touch instead.
 - [ ] **Installs to the home screen** from the HTTPS origin and launches standalone.
-- [ ] **The couch test** (spec §1, the one-line test of success): from the phone,
+- [ ] **The couch test**: from the phone,
       see that a Claude Code session on the Windows desktop is blocked on a permission
       prompt, tap it, answer with the quick-send buttons, and watch it continue —
       without SSH and without touching the desktop.
@@ -297,7 +294,7 @@ That last one is the whole point of the project. Everything else is scaffolding 
 
 ---
 
-## 5. The desktop browser — never opened by hand
+## 5. Desktop browser checks
 
 `ui.mjs` drives the desktop layout in headless Chromium and passes, but no human has
 used it. The phone is fine with the input bar standing between the keyboard and the

@@ -11,60 +11,9 @@ on the tailnet.
 The agent processes always run on the machine that owns the repo. Switchboard is
 transport and dispatch only.
 
-See [`switchboard-spec.md`](./switchboard-spec.md) for the full specification.
+The **Hosts** tab lists sessions by machine. **Applications** groups managed sessions by the source supplied by the caller. **Tasks** shows task history, results and linked PTYs. Use **Settings → Task launch checks** to inspect incoming requests and JEV decisions.
 
-External applications call the host over HTTP. Job Finder runs independently. See the [extraction record](JOB-FINDER-EXTRACTION.md) and [task intake roadmap](GENERIC-TASK-INTAKE.md).
-
-## Status
-
-| Phase | Scope | State |
-|---|---|---|
-| 0 | Scaffold, config files, `/health` | done |
-| 1 | Host daemon: PTY sessions, scrollback, REST, WS | done |
-| 2 | Client against a single host | done |
-| 3 | Multi-host fan-out | done |
-| 3.5 | Agent config sync | done |
-| 4 | Client lock / takeover | done |
-| 5 | Mobile polish, PWA, `tailscale serve` | done |
-
-**First pass complete, 2026-09-15.** All six phases are built, and the thing the spec
-set out to do works: a session running on the Linux box can be driven from a phone on
-the tailnet, and from a desktop browser, over HTTPS, with the daemon coming up by
-itself at boot.
-
-What that pass cost, beyond the phases themselves: four Windows bugs (two found by
-reading node-pty's source, two by running it), a pty that kept the phone's width when
-opened on a desktop, `Ctrl-Z` silently stranding sessions with no shell to resume
-them, clipboard chords going to the pty as control bytes, and single-click kills with
-no confirmation.
-
-Still open: a full multi-machine fleet under load — the Windows box is out with
-unrelated hardware faults. The last rendering defect — the resize flash that showed
-as full-width green and blue background blocks — was fixed on 2026-09-21 by removing
-the backgrounds from Pi's own theme rather than in this client; see
-[TESTING.md](./TESTING.md), which is honest about what is proven and what is not.
-
-### The green/blue background flash and what actually fixed it
-
-Resizing the terminal sometimes flashed whole rows of background: green
-(`48;5;22`, Pi's own tool cards) and blue (`48;5;17`, the pi-ask-user overlay).
-`packages/web/acceptance/resize-flash.mjs` pinned the cause on 2026-09-21: the
-colours were Pi's, not the client's — right after a resize, Pi's repaint briefly
-holds pane rows whose card background covers the full terminal width (four rows at
-100% against a steady state of one at 44%), and only its choice of card *backgrounds*
-made that visible.
-
-**The fix was a Pi theme, not Switchboard.** A custom theme —
-`~/.pi/agent/themes/dark-plain.json`, which is Pi's built-in `dark` palette with
-every message/card background mapping (`userMessageBg`, `customMessageBg`,
-`toolPendingBg`, `toolSuccessBg`, `toolErrorBg`) set to the empty string — makes Pi
-emit no background fills at all, so there is nothing left to flash. Syntax
-colouring was untouched; it was the card backgrounds that were failing. Verified
-with `packages/web/acceptance/themecheck.mjs`, which streams a fenced code block
-into a live Pi session under tmux and samples `capture-pane`: before, resize
-sampled rows at 100% full-width background coverage; after, 0% (the only residual
-is a single small 256-colour background index, `48;5;241`, from a non-card
-element — no full-width coverage, nothing to flash).
+External applications submit a harness, model and optional prompt and MCP servers to a managed Linux worker. A successful create returns the task and PTY identifiers. Applications own work selection and retry scheduling. See the [task API](GENERIC-TASK-INTAKE.md) and [follow-up support by harness](FOLLOW-UP-DELIVERY.md).
 
 ## Requirements
 
@@ -103,14 +52,13 @@ curl http://localhost:7777/health
 
 ## HTTP API
 
-Every route except `/health` requires `Authorization: Bearer <token>` and answers 401
-without it. CORS is permissive — the token is the gate, the tailnet is the boundary.
+The table below describes host administration calls using the host bearer token. Application task calls use the separate `taskIntakeKey`. Managed harnesses receive attempt-scoped credentials for MCP and delivery. The WebSocket uses the credentials described below.
 
 | Method | Path | Behaviour |
 |---|---|---|
 | `GET` | `/health` | Host label, platform, version, agent availability, session count. **No auth.** |
 | `GET` | `/sessions` | Every session on this host. |
-| `POST` | `/sessions` | `{ agent, cwd, cols?, rows?, extraArgs?, label?, idempotencyKey? }` → spawns a PTY, returns the session. Validates that the agent exists *and is installed here*, and that `cwd` is an existing directory. With an `idempotencyKey`, a repeat returns the existing session (`200`, no second spawn) — including a durable session recovered after a restart. This is a generic contract any add-on can use; it is never jobs-specific. |
+| `POST` | `/sessions` | `{ agent, cwd, cols?, rows?, extraArgs?, label?, idempotencyKey? }` → spawns a PTY, returns the session. Validates that the agent exists *and is installed here*, and that `cwd` is an existing directory. With an `idempotencyKey`, a repeat returns the existing session (`200`, no second spawn) — including a durable session recovered after a restart. |
 | `GET` | `/sessions/:id` | One session, or 404. |
 | `DELETE` | `/sessions/:id` | SIGTERM, then SIGKILL after 3s. Answers 204 immediately; escalation continues in the background. |
 | `POST` | `/control/claim` | `{ clientId, clientLabel }` → takes the single-client lock, evicting the previous holder's streams. |
@@ -138,7 +86,7 @@ text means control.
 ## Agent config sync
 
 `agents.json` is fleet-wide state stored redundantly on every host, and the **client**
-reconciles it — the daemon never talks to another daemon. On load and whenever
+reconciles the agents configuration across hosts. On load and whenever
 settings is opened, the client reads `/config/agents` everywhere and compares
 `updatedAt`. A mismatch raises a banner naming the host holding the newest map, and
 *Review* shows a per-host diff of added, removed and changed agents before anything
@@ -318,16 +266,7 @@ cached: a stale session list is worse than no session list.
 
 ## Status of testing
 
-Everything so far was verified on **Linux only**, by suites that drive real daemons,
-real PTYs and a real browser. Windows, the real multi-machine fleet, `tailscale serve`
-and the phone are **not yet verified**.
-
-**→ [TESTING.md](./TESTING.md)** is the checklist, ordered so the most likely blocker
-comes first. Start there before trusting any of this on a new machine.
-
-**→ [WINDOWS-SETUP.md](./WINDOWS-SETUP.md)** is the self-contained bring-up guide for
-a Windows machine joining the fleet — prerequisites, config, `tailscale serve`, and
-the Windows checklist with the known traps. Hand it to a session on that machine.
+Use the [verification checklist](TESTING.md) for automated suites and physical-device checks. The [Windows setup guide](WINDOWS-SETUP.md) covers joining a fleet with a direct PTY host.
 
 ## Running the daemon from a clean shell
 
@@ -385,7 +324,7 @@ a host that is offline, with no reason given.
 ## Testing
 
 ```bash
-npm test          # node:test — 79 cases
+npm test          # host unit and integration tests
 npm run typecheck
 ```
 
