@@ -13,6 +13,8 @@ transport and dispatch only.
 
 The **Hosts** tab lists sessions by machine. **Applications** groups managed sessions by the source supplied by the caller. **Tasks** shows task history, results and linked PTYs. Use **Settings → Task launch checks** to inspect incoming requests and JEV decisions.
 
+Use the pencil beside a session in Hosts or Applications to rename it across devices. The terminal shows your edit first, then an explicit API label, then the automatic title. Clear the edit to restore the fallback. Tmux sessions retain the edit across daemon restarts.
+
 External applications submit a harness, model and optional prompt and MCP servers to a managed Linux worker. A successful create returns the task and PTY identifiers. Applications own work selection and retry scheduling. See the [task API](GENERIC-TASK-INTAKE.md) and [follow-up support by harness](FOLLOW-UP-DELIVERY.md).
 
 ## Requirements
@@ -60,6 +62,7 @@ The table below describes host administration calls using the host bearer token.
 | `GET` | `/sessions` | Every session on this host. |
 | `POST` | `/sessions` | `{ agent, cwd, cols?, rows?, extraArgs?, label?, idempotencyKey? }` → spawns a PTY, returns the session. Validates that the agent exists *and is installed here*, and that `cwd` is an existing directory. With an `idempotencyKey`, a repeat returns the existing session (`200`, no second spawn) — including a durable session recovered after a restart. |
 | `GET` | `/sessions/:id` | One session, or 404. |
+| `PUT` | `/sessions/:id/title` | Set an operator title with `{"title":"Build review"}`. Send `{"title":null}` to clear it. Requires the host administration bearer. |
 | `DELETE` | `/sessions/:id` | SIGTERM, then SIGKILL after 3s. Answers 204 immediately; escalation continues in the background. |
 | `POST` | `/control/claim` | `{ clientId, clientLabel }` → takes the single-client lock, evicting the previous holder's streams. |
 | `GET` | `/workspaces` | Directories one level under `workspaceRoots` that contain a `.git`, cached 60s. |

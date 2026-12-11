@@ -20,7 +20,7 @@ Current execution-service work is tracked in [generic task intake](GENERIC-TASK-
 ## Terminal session list
 
 - Show the current model in a session row where the harness exposes it reliably. A session can change models after launch.
-- Expose the supported label and extra arguments in the new-session form.
+- [x] Session naming is complete. Use the pencil on a session row to override its API label or automatic title. Clearing the override restores the previous title.
 
 ## Low priority — hand-edited `agents.json` is not picked up
 

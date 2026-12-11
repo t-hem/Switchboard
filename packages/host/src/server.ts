@@ -539,6 +539,15 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       return session;
     });
 
+    api.put<{ Params: IdParams }>("/sessions/:id/title", async (req, reply) => {
+      if (!object(req.body)) throw new SessionError("Expected a title", 400);
+      const title = req.body.title;
+      if (title !== null && (typeof title !== "string" || title.length > 256 || /[\x00-\x1f\x7f]/.test(title)))
+        throw new SessionError("Use a single-line title of up to 256 characters, or null to clear it", 400);
+      deps.sessions.setCustomTitle(req.params.id, title?.trim() || null);
+      return reply.code(204).send();
+    });
+
     api.delete<{ Params: IdParams }>("/sessions/:id", async (req, reply) => {
       // Throws synchronously for an unknown id (404). Otherwise answer straight away
       // and let SIGTERM -> SIGKILL play out in the background.

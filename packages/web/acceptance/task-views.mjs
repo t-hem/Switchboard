@@ -41,6 +41,15 @@ export async function verifyTaskViews({ intake, worker, token, taskId, setHost }
     };
     await click("Applications");
     await page.waitForFunction(() => document.body.innerText.includes("Worker · Permanent agent"));
+    const rename = await page.waitForSelector('button[title="Edit session title"]', {visible:true});
+    const originalLabel = await rename.evaluate(el => el.getAttribute("aria-label"));
+    page.once("dialog", dialog => dialog.accept("Operator title"));
+    await rename.click();
+    const renamed = await page.waitForSelector('button[aria-label="Edit title for Operator title"]');
+    page.once("dialog", dialog => dialog.accept(""));
+    await renamed.click();
+    await page.waitForFunction(label => [...document.querySelectorAll('button[title="Edit session title"]')]
+      .some(el => el.getAttribute("aria-label") === label), {}, originalLabel);
     await click("Tasks");
     await page.waitForFunction(
       () =>

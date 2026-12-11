@@ -1,3 +1,4 @@
+import { sessionTitle } from "../state/sessionTitle.ts";
 import { useRef } from "react";
 
 import { useTerminal, type ConnectionState } from "../hooks/useTerminal.ts";
@@ -61,7 +62,7 @@ export function TerminalView({
             ☰
           </button>
         )}
-        <span className="min-w-0 flex-1 truncate text-sm text-neutral-200">{session.label}</span>
+        <span className="min-w-0 flex-1 truncate text-sm text-neutral-200">{sessionTitle(session)}</span>
         <span className="hidden shrink-0 text-xs text-neutral-600 sm:inline">
           {entry.label} · {session.cols}×{session.rows}
         </span>

@@ -111,6 +111,22 @@ export class SessionManager {
     return runtime ? this.#decorate(runtime) : null;
   }
 
+  setCustomTitle(id: string, title: string | null): void {
+    const runtime = this.#sessions.get(id);
+    if (!runtime) throw new SessionError("Unknown session", 404);
+    const { session } = runtime;
+    const previous = session.customTitle;
+    if (title) session.customTitle = title;
+    else delete session.customTitle;
+    try {
+      this.backend.save?.(session);
+    } catch (err) {
+      if (previous === undefined) delete session.customTitle;
+      else session.customTitle = previous;
+      throw err;
+    }
+  }
+
   /**
    * Attach the agent's cosmetic display fields to a copy of the session.
    *
@@ -191,7 +207,8 @@ export class SessionManager {
       ...(opts.managed && {managed:opts.managed}),
       agent: opts.agent,
       cwd,
-      label: opts.label?.trim() || `${path.basename(cwd)} · ${opts.agent}`,
+      hasLaunchLabel: Boolean(opts.label?.trim()),
+      label: opts.label?.trim() || (opts.managed ? `${opts.managed.source} · ${opts.managed.taskId}` : `${path.basename(cwd)} · ${opts.agent}`),
       status: "running",
       exitCode: null,
       pid: 0,

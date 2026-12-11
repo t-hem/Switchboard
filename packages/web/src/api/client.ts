@@ -98,6 +98,9 @@ export const api = {
     body: { agent: string; cwd: string; cols?: number; rows?: number },
   ): Promise<Session> => request(entry, "/sessions", { method: "POST", body: JSON.stringify(body) }),
 
+  setSessionTitle: (entry: HostEntry, id: string, title: string | null): Promise<void> =>
+    request(entry, `/sessions/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({title}) }),
+
   killSession: (entry: HostEntry, id: string): Promise<void> =>
     request(entry, `/sessions/${id}`, { method: "DELETE" }),
 

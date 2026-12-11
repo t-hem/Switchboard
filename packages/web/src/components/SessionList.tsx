@@ -1,3 +1,4 @@
+import { sessionTitle } from "../state/sessionTitle.ts";
 import { useCallback, useState } from "react";
 
 import { api } from "../api/client.ts";
@@ -44,11 +45,13 @@ export function SessionList({
     setArming((prev) => (prev === id ? null : prev));
   }, []);
 
+  const [renameError, setRenameError] = useState("");
   const groups:{title:string|null;host?:HostState;rows:SessionRef[]}[]=byApplication
     ? [...new Set(merged.map(r=>r.session.managed?.source??null))].map(title=>({title,rows:merged.filter(r=>(r.session.managed?.source??null)===title)}))
     : states.map(host=>({title:host.entry.label,host,rows:merged.filter(r=>r.hostId===host.entry.id)}));
   return (
     <div className="flex flex-col">
+      {renameError && <p role="alert" className="px-4 py-2 text-sm text-red-300">{renameError}</p>}
       {byApplication && !groups.length && <p className="px-4 py-3 text-sm text-neutral-500">No sessions.</p>}
       {groups.map(({title,host,rows}) => {
         return (
@@ -69,24 +72,20 @@ export function SessionList({
                 void api.killSession(state.entry, session.id).finally(onChanged);
               };
               return (
-                <button
+                <div
                   key={hostId+":"+session.id}
-                  onClick={() => onSelect(state.entry.id, session.id)}
                   className={`flex w-full items-center gap-3 border-l-2 px-4 py-2.5 text-left transition-colors ${
                     selectedId === session.id
                       ? "border-l-neutral-300 bg-neutral-800/60"
                       : "border-l-transparent hover:bg-neutral-900"
                   } ${reachable ? "" : "opacity-50"}`}
                 >
+                  <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => onSelect(state.entry.id, session.id)}>
                   <StatusDot activity={reachable ? activityOf(session, now) : "unknown"} />
                   <span className="min-w-0 flex-1">
-                    {/* A title the agent gave itself says more than the directory and
-                        binary do, so it takes the first line when one was found. The
-                        label then moves down rather than away: it is the only thing
-                        saying *where* this session is. Both fields are best-effort and
-                        usually absent, so the row must read correctly without them. */}
                     <span className="block truncate text-sm text-neutral-200">
-                      {session.title ?? session.label}
+                      {sessionTitle(session)}
                     </span>
                     <span className="block truncate text-xs text-neutral-500">
                       {!reachable
@@ -110,16 +109,29 @@ export function SessionList({
                         </>
                       )}
                     </span>
-                    {session.title !== undefined && (
-                      <span className="block truncate text-xs text-neutral-600">{session.label}</span>
-                    )}
+                    <span className="block truncate text-xs text-neutral-500" title={session.cwd}>{session.cwd}</span>
+                    <span className="block truncate text-xs text-neutral-500">{session.agent}</span>
                     {(byApplication || session.managed) && <span className="block truncate text-xs text-neutral-400">
                       {[byApplication?state.entry.label:session.managed?.source,session.managed?.kind==="permanent"?"Permanent agent":session.managed?"Temporary task":null].filter(Boolean).join(" · ")}
                     </span>}
                     {session.recovery && <span className="block text-xs text-amber-400">{session.recovery}</span>}
                   </span>
+                  </button>
                   {reachable && (
                     <>
+                      <button type="button" title="Edit session title" aria-label={`Edit title for ${sessionTitle(session)}`}
+                        className="shrink-0 rounded p-1.5 text-neutral-400 hover:bg-neutral-800"
+                        onClick={async () => {
+                          const input = window.prompt("Session title (leave empty to restore the default)", sessionTitle(session));
+                          if (input === null) return;
+                          setRenameError("");
+                          try {
+                            await api.setSessionTitle(state.entry, session.id, input.trim() || null);
+                            onChanged();
+                          } catch (err) {
+                            setRenameError(err instanceof Error ? err.message : "Could not save the title");
+                          }
+                        }}>✎</button>
                       <span
                         role="button"
                         tabIndex={0}
@@ -197,7 +209,7 @@ export function SessionList({
                       </span>
                     </>
                   )}
-                </button>
+                </div>
               );
             })}
           </section>

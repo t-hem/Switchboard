@@ -114,12 +114,19 @@ try {
       setHost:()=>until(async()=>(await api(intakePort,"/operator/task-routes",admin))[0].selectedHost==="target","persisted UI selection")});
     console.log("PASS mobile application groups, worker selection, history, terminal link and browser detach");
   }
+  const titleRoute="/sessions/"+session+"/title";
+  await assert.rejects(api(targetPort,titleRoute,intakeKey,{title:"unauthorized"},"PUT"), e=>e.status===401);
+  await api(targetPort,titleRoute,admin,{title:"Pinned by operator"},"PUT");
   await stop(controller,"SIGKILL"); await stop(worker,"SIGKILL");
   worker=start("worker",target); controller=start("intake",intake);
   await until(()=>api(targetPort,"/health",admin),"restarted target");
   await until(()=>api(intakePort,"/health",admin),"restarted intake");
   await assert.rejects(api(intakePort,"/tasks",app,body), e=>e.status===409 && e.body.detail.taskId===id && e.body.detail.sessionId===session);
-  assert.equal((await api(targetPort,"/sessions/"+session,admin)).pid,original.pid);
+  const recovered = await api(targetPort,"/sessions/"+session,admin);
+  assert.equal(recovered.pid,original.pid);
+  assert.equal(recovered.customTitle,"Pinned by operator");
+  await api(targetPort,titleRoute,admin,{title:null},"PUT");
+  assert.equal((await api(targetPort,"/sessions/"+session,admin)).customTitle,undefined);
   const stream = new WebSocket(`ws://127.0.0.1:${targetPort}/sessions/${session}/stream?token=${admin}&clientId=t4-fixture`);
   let output = "";
   stream.on("message", (data,binary) => { if (binary) output += data.toString(); });
@@ -143,7 +150,7 @@ try {
   const stage=await until(async()=>{const v=await api(intakePort,"/tasks/"+handle.id,app);return v.status==="running"&&v;},"flat request launch");
   const stageId=stage.attempts[0].session_id;
   const child=await api(targetPort,"/sessions/"+stageId,admin);
-  assert.equal(child.cwd,dir);assert.equal(child.label,external.label);
+  assert.equal(child.cwd,dir);assert.equal(child.label,external.label);assert.equal(child.hasLaunchLabel,true);
   await until(()=>fs.readFileSync(path.join(dir,"argv-pi.jsonl"),"utf8").includes(external.prompt),"stage prompt receipt");
   const args=JSON.parse(fs.readFileSync(path.join(dir,"argv-pi.jsonl"),"utf8").trimEnd().split("\n").at(-1));
   assert.equal(args[args.indexOf("--model")+1],external.model);assert.equal(args.at(-1),external.prompt);

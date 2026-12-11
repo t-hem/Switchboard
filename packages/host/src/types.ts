@@ -8,6 +8,8 @@ export type Session = {
   agent: string;
   cwd: string;
   label: string;
+  hasLaunchLabel?: boolean;
+  customTitle?: string;
   status: SessionStatus;
   exitCode: number | null;
   pid: number;
