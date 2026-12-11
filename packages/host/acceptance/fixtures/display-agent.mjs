@@ -11,14 +11,17 @@ burst();
 process.on('SIGWINCH', () => process.stdout.write(`\r\nRESIZED ${process.stdout.columns}x${process.stdout.rows}\r\nREADY`));
 let pending = '';
 let arrows = 0;
-// SGR wheel reports the client synthesizes for a touch drag: one entry per
-// notch, 'down' (button 65) or 'up' (64). Counted on arrival so the acceptance
-// can assert the drag reached the pane, from the pane's side of the pty.
+// SGR reports the client synthesizes: one 'down'/'up' entry per wheel notch
+// (buttons 65/64), and a press+release pair per forwarded click (button 0).
+// Counted on arrival so the acceptance can assert from the pane's side of the
+// pty that a drag scrolled and a tap clicked.
 let wheels = [];
+let clicks = 0;
 process.stdin.on('data', data => {
   const text = data.toString();
   for (const match of text.matchAll(/\x1b\[<(6[45]);\d+;\d+M/g)) wheels.push(match[1] === '65' ? 'down' : 'up');
-  pending += text.replace(/\x1b\[[CD]/g, () => { arrows++; return ''; }).replace(/\x1b\[<6[45];\d+;\d+M/g, '');
+  for (const match of text.matchAll(/\x1b\[<0;\d+;\d+[Mm]/g)) clicks++;
+  pending += text.replace(/\x1b\[[CD]/g, () => { arrows++; return ''; }).replace(/\x1b\[<(?:6[45]|0);\d+;\d+[Mm]/g, '');
   while (pending.includes('\r')) {
     const at = pending.indexOf('\r');
     const command = pending.slice(0, at);
@@ -35,5 +38,5 @@ process.stdin.on('data', data => {
     }
     else process.stdout.write(`\r\nINPUT ${command}\r\nREADY`);
   }
-  process.stdout.write(`\rREADY ${pending} ARROWS ${arrows} WHEEL ${wheels.length}${wheels.length ? ' ' + wheels[wheels.length - 1] : ''}\x1b[K`);
+  process.stdout.write(`\rREADY ${pending} ARROWS ${arrows} WHEEL ${wheels.length}${wheels.length ? ' ' + wheels[wheels.length - 1] : ''} CLICK ${clicks}\x1b[K`);
 });

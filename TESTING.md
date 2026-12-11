@@ -11,7 +11,7 @@ input, and desktop-to-phone reconnect with old long lines wrapping visibly. It a
 measures key-to-visible-echo latency, checks arrow keys and rapid typing, and rejects
 a local median latency of 90 ms or more (the original batching delay was 100 ms).
 The host unit suite also checks cursor/color fidelity and split bracketed-paste
-mode sequences. Physical phone/Safari behavior remains a hardware check.
+mode sequences. The browser regression also checks that a tap in a mouse-aware TUI sends one press and release without scrolling, while a drag sends wheel events without clicking. Physical phone/Safari behavior remains a hardware check.
 
 ## Existing suites
 

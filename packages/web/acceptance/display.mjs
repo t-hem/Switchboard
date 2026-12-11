@@ -187,6 +187,39 @@ try {
   await dragTouches({fromY:240, toY:400});
   await page.waitForFunction(() => /WHEEL (\d+) up/.test(document.querySelector('.xterm-rows')?.textContent ?? '') && Number(RegExp.$1) >= 10,
     {timeout:5000, message:'drag back down reaches the pane as wheel-up notches'});
+  // A tap is the phone's click — press and release synthesized from touchend,
+  // because the compatibility mouse events are unreliable on a touch whose
+  // moves this client cancels (some mobile browsers never fire them, so the
+  // tap would die; others do, so the mouse path must also ignore anything for
+  // a beat after a touch). One press, one release — and the sub-slop settle
+  // must not have emitted a wheel notch first, which would scroll the
+  // transcript under the finger and make the click land a row off its target.
+  const wheelsBeforeTap = await page.evaluate(() =>
+    Number(/WHEEL (\d+)/.exec(document.querySelector('.xterm-rows')?.textContent ?? '')?.[1] ?? 0));
+  assert.ok((await page.evaluate(() => document.querySelector('.xterm-rows')?.textContent ?? '')).includes('CLICK 0'),
+    'a drag forwards no click');
+  await page.evaluate(() => {
+    const viewport = document.querySelector('.xterm-viewport');
+    const fire = (type, y) => {
+      const t = new Touch({identifier:1, target:viewport, clientX:180, clientY:y, radiusX:2, radiusY:2, rotationAngle:0, force:1});
+      const e = new TouchEvent(type, {cancelable:true,
+        touches: type === 'touchend' ? [] : [t],
+        targetTouches: type === 'touchend' ? [] : [t],
+        changedTouches: [t]});
+      viewport.dispatchEvent(e);
+      return e;
+    };
+    fire('touchstart', 300);
+    fire('touchmove', 302);
+    fire('touchend', 302);
+  });
+  await page.waitForFunction(() => /CLICK 2/.test(document.querySelector('.xterm-rows')?.textContent ?? ''),
+    {timeout:5000, message:'a tap reaches the pane as one press and one release'});
+  assert.ok(await page.evaluate(before => {
+    const m = /WHEEL (\d+)/.exec(document.querySelector('.xterm-rows')?.textContent ?? '');
+    return m !== null && Number(m[1]) === before;
+  }, wheelsBeforeTap), 'a tap does not scroll: no wheel notch for the settle');
+  console.log('PASS a tap forwards one click and no scroll; a drag scrolls and does not click');
   console.log('PASS touch drag scrolls a mouse-mode TUI, first move cancelled');
   assert.deepEqual(errors, []);
   console.log('PASS touch scrolling, draggable scrollbar, no browser exceptions');

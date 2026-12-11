@@ -279,26 +279,57 @@ export function useTerminal({
     const renderSub = term.onRender(() => { snapshots.scrolled(); syncAtBottom(); });
 
     /**
-     * A touch drag is the phone's wheel.
+     * A touch on a phone is the whole mouse: a drag is the wheel, a tap is a
+     * click. Both are synthesized from the touch events, not the compatibility
+     * mouse events the browser fires after a touch.
      *
      * When an application has the mouse and the terminal is a full-screen TUI,
-     * there is nothing client-side to scroll — so hand the drag to the
-     * application as wheel notches, one per row travelled, and let it scroll
+     * there is nothing client-side to scroll — so a drag is handed to the
+     * application as wheel notches, one per row travelled, and the app scrolls
      * its own transcript. Finger up means "toward the bottom", exactly as a
      * wheel notch down does on a desktop, and the report carries the finger's
      * position because that is how wheel-aware TUIs pick which region scrolls.
      *
+     * A tap cannot go through the browser's mouse events: this drag owns the
+     * gesture from its first move (see onDragMove), and a touch whose moves
+     * were cancelled is one some browsers never fire compatibility mouse
+     * events for — the tap would silently die. So the tap is composed from
+     * touchend directly. The mouse events are still ignored for a beat after
+     * any touch ends, so a browser that fires them anyway cannot turn one tap
+     * into a double click (found 2026-10-11, Android Firefox report after the
+     * drag-ownership fix).
+     *
+     * A drag must not fire on a tap, either: the first wheel notch waits for
+     * two rows of travel. One row of settle-jitter on an aimed tap used to
+     * emit a notch first, which scrolled the transcript under the finger, and
+     * the click then landed a notch-step below the row the user was aiming at
+     * (reproduced 2026-10-11 against vibe: the click missed the toggle it was
+     * aimed at). Below the slop a touch is a tap and only the click is sent.
+     *
      * SGR encoding only: that is the encoding the session negotiated, and
      * guessing a legacy one risks writing garbage into a program that cannot
      * parse it. Sessions without mouse reporting are untouched — the native
-     * scroll below keeps owning the drag for them.
+     * scroll below keeps owning the drag for them, and taps forward nothing.
      */
-    let dragScroll: { y: number; accum: number } | null = null;
+    const DRAG_SLOP_ROWS = 2;
+    const TAP_MAX_MS = 500;
+    let dragScroll: { y: number; accum: number; travel: number; notches: number; at: number } | null = null;
+    let lastTouchEndedAt = -Infinity;
     const dragToWheel = (): boolean =>
       term.buffer.active.type === "alternate" && snapshots.mouseModes.includes(1006);
+    /** The grid cell under a client position, clamped onto the grid — the
+     * coordinates every synthesized report carries. */
+    const cellAt = (clientX: number, clientY: number, rowHeight: number): { col: number; row: number } => {
+      const rect = viewportElement!.getBoundingClientRect();
+      return {
+        col: Math.min(term.cols, Math.max(1, 1 + Math.floor((clientX - rect.left) / (rect.width / term.cols)))),
+        row: Math.min(term.rows, Math.max(1, 1 + Math.floor((clientY - rect.top) / rowHeight))),
+      };
+    };
     const onDragStart = (event: TouchEvent): void => {
       if (event.touches.length > 1 || !dragToWheel()) return;
-      dragScroll = { y: event.touches[0]!.clientY, accum: 0 };
+      const touch = event.touches[0]!;
+      dragScroll = { y: touch.clientY, accum: 0, travel: 0, notches: 0, at: performance.now() };
     };
     const onDragMove = (event: TouchEvent): void => {
       const state = dragScroll;
@@ -320,21 +351,47 @@ export function useTerminal({
       const touch = event.touches[0]!;
       const rowHeight = viewportElement!.clientHeight / term.rows;
       if (rowHeight <= 0) return;
-      state.accum += (state.y - touch.clientY) / rowHeight;
+      const delta = (state.y - touch.clientY) / rowHeight;
+      state.accum += delta;
+      state.travel += Math.abs(delta);
       state.y = touch.clientY;
+      // The slop: no notch until the touch has travelled two rows. A tap that
+      // settles a row of jitter must not scroll the transcript under the finger
+      // before its click is sent.
+      if (state.travel < DRAG_SLOP_ROWS) return;
       const notches = Math.trunc(state.accum);
       state.accum -= notches;
       if (notches === 0) return;
-      const rect = viewportElement!.getBoundingClientRect();
-      const col = Math.min(term.cols, Math.max(1, 1 + Math.floor((touch.clientX - rect.left) / (rect.width / term.cols))));
-      const row = Math.min(term.rows, Math.max(1, 1 + Math.floor((touch.clientY - rect.top) / rowHeight)));
-      send(sgrWheelReports(notches, col, row));
+      state.notches += Math.abs(notches);
+      const cell = cellAt(touch.clientX, touch.clientY, rowHeight);
+      send(sgrWheelReports(notches, cell.col, cell.row));
     };
-    const onDragEnd = (): void => { dragScroll = null; };
+    const onDragEnd = (event: TouchEvent): void => {
+      const state = dragScroll;
+      dragScroll = null;
+      if (!state) return;
+      lastTouchEndedAt = performance.now();
+      // A tap: a single finger, no scroll ever fired, no slop crossed, lifted
+      // promptly — press and release at the lift position, exactly the pair
+      // the mouse path sends for a desktop click.
+      if (!dragToWheel()) return;
+      if (state.notches !== 0 || state.travel >= DRAG_SLOP_ROWS) return;
+      if (performance.now() - state.at > TAP_MAX_MS) return;
+      const touch = event.changedTouches[0];
+      if (!touch || event.touches.length > 0) return;
+      const rowHeight = viewportElement!.clientHeight / term.rows;
+      if (rowHeight <= 0) return;
+      const cell = cellAt(touch.clientX, touch.clientY, rowHeight);
+      send(`\x1b[<0;${cell.col};${cell.row}M\x1b[<0;${cell.col};${cell.row}m`);
+    };
+    const onDragCancel = (): void => {
+      dragScroll = null;
+      lastTouchEndedAt = performance.now();
+    };
     viewportElement?.addEventListener("touchstart", onDragStart);
     viewportElement?.addEventListener("touchmove", onDragMove, { passive: false });
     viewportElement?.addEventListener("touchend", onDragEnd);
-    viewportElement?.addEventListener("touchcancel", onDragEnd);
+    viewportElement?.addEventListener("touchcancel", onDragCancel);
 
     /**
      * The wheel, for a session whose application asked for the mouse.
@@ -394,6 +451,11 @@ export function useTerminal({
      * (see the wheel handler above for why that matters). xterm owns the
      * press either way; this only decides what the application hears.
      *
+     * This is the desktop path. On a coarse pointer the touch path above
+     * synthesizes the tap's click itself, and these listeners stay quiet for a
+     * beat after any touch so a browser's compatibility mouse events cannot
+     * double-send what the touch already sent.
+     *
      * Listened for on the terminal root, not the viewport: on a desktop the
      * clicks land on `.xterm-screen`, which is a *sibling* of the viewport —
      * the pointer-events rule that routes touch to the viewport is
@@ -406,6 +468,10 @@ export function useTerminal({
      */
     let clickPress: { x: number; y: number } | null = null;
     const onMouseDown = (event: MouseEvent): void => {
+      // A touch device synthesizes mouse events right after its touches — and
+      // the touch path above has already sent the tap's click itself. Taking
+      // these too would turn one tap into a double click.
+      if (performance.now() - lastTouchEndedAt < 750) return;
       if (event.button !== 0 || !snapshots.mouseModes.includes(1006)) return;
       clickPress = { x: event.clientX, y: event.clientY };
     };
@@ -414,13 +480,11 @@ export function useTerminal({
       clickPress = null;
       if (event.button !== 0 || !press || !snapshots.mouseModes.includes(1006)) return;
       if (term.hasSelection()) return;
-      const rect = viewportElement!.getBoundingClientRect();
       const rowHeight = viewportElement!.clientHeight / term.rows;
       // Movement beyond half a row was a drag; the selection owns it.
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > rowHeight / 2) return;
-      const col = Math.min(term.cols, Math.max(1, 1 + Math.floor((event.clientX - rect.left) / (rect.width / term.cols))));
-      const row = Math.min(term.rows, Math.max(1, 1 + Math.floor((event.clientY - rect.top) / rowHeight)));
-      send(`\x1b[<0;${col};${row}M\x1b[<0;${col};${row}m`);
+      const cell = cellAt(event.clientX, event.clientY, rowHeight);
+      send(`\x1b[<0;${cell.col};${cell.row}M\x1b[<0;${cell.col};${cell.row}m`);
     };
     term.element!.addEventListener("mousedown", onMouseDown);
     term.element!.addEventListener("mouseup", onMouseUp);
@@ -663,7 +727,7 @@ export function useTerminal({
       viewportElement?.removeEventListener("touchstart", onDragStart);
       viewportElement?.removeEventListener("touchmove", onDragMove);
       viewportElement?.removeEventListener("touchend", onDragEnd);
-      viewportElement?.removeEventListener("touchcancel", onDragEnd);
+      viewportElement?.removeEventListener("touchcancel", onDragCancel);
       term.element?.removeEventListener("mousedown", onMouseDown);
       term.element?.removeEventListener("mouseup", onMouseUp);
       setViewport(null);
