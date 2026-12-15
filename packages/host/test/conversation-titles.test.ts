@@ -30,21 +30,20 @@ function setup(executable = "/usr/local/bin/claude-2") {
 }
 function report(file: string, id: string, source: string, profile = "/p/claude-2") {
   // Run the real hook script, as Claude would.
-  execFileSync(process.execPath, [adapterFile("claude-title.mjs")], {
+  execFileSync(process.execPath, [adapterFile("session-start-title.mjs"), "claude"], {
     input: JSON.stringify({ session_id: id, source, hook_event_name: "SessionStart" }),
     env: { SWITCHBOARD_TITLE_FILE: file, CLAUDE_CONFIG_DIR: profile },
   });
 }
 
-test("only Claude launchers are given the title hook", () => {
+test("only supported launchers are given a title observer", () => {
   assert.equal(titleHarness("/x/claude"), "claude");
   assert.equal(titleHarness("/x/claude-2"), "claude");
   assert.equal(titleHarness("C:\\x\\claude.cmd"), "claude");
-  assert.equal(titleHarness("/x/codex"), undefined);
   assert.equal(titleHarness("/x/claudette"), undefined);
-  const { sessions, created } = setup("/usr/bin/codex");
-  sessions.create({ agent: "codex", cwd: process.cwd() });
-  assert.ok(!created[0]!.args.includes("--settings"));
+  const { sessions, created } = setup("/usr/bin/vibe");
+  sessions.create({ agent: "vibe", cwd: process.cwd() });
+  assert.deepEqual(created[0]!.args, []);
   assert.equal(created[0]!.env.SWITCHBOARD_TITLE_FILE, undefined);
 });
 
@@ -54,7 +53,7 @@ test("a named conversation loses its title on /clear and regains it on /resume",
   const req = created[0]!;
   const file = req.env.SWITCHBOARD_TITLE_FILE!;
   const settings = JSON.parse(fs.readFileSync(req.args[req.args.indexOf("--settings") + 1]!, "utf8"));
-  assert.equal(settings.hooks.SessionStart[0].hooks[0].args[0], adapterFile("claude-title.mjs"));
+  assert.deepEqual(settings.hooks.SessionStart[0].hooks[0].args, [adapterFile("session-start-title.mjs"), "claude"]);
 
   report(file, "conv-A", "startup");
   assert.deepEqual(sessions.get(s.id)!.conversation, { harness: "claude", profile: "/p/claude-2", id: "conv-A" });
@@ -165,4 +164,26 @@ test("observer files of sessions that are gone are swept only on request", () =>
   sessions.sweepTitleObservers();
   assert.ok(!fs.existsSync(stale));
   assert.ok(!fs.existsSync(stale.replace(/\.json$/, ".settings.json")));
+});
+
+test("Codex is not given a title observer", () => {
+  assert.equal(titleHarness("/x/codex"), undefined);
+  const { sessions, created } = setup("/usr/bin/codex");
+  sessions.create({ agent: "codex", cwd: process.cwd() });
+  // Any -c override puts Codex in embedded mode, away from its shared background server.
+  assert.deepEqual(created[0]!.args, []);
+  assert.equal(created[0]!.env.SWITCHBOARD_TITLE_FILE, undefined);
+});
+
+test("a title is not adopted by a conversation that clear, new or fork began", async () => {
+  const { sessions, created } = setup();
+  const s = sessions.create({ agent: "claude", cwd: process.cwd() });
+  // Resume an unnamed conversation, name it, then /clear before any hook report.
+  sessions.setCustomTitle(s.id, "Named elsewhere");
+  report(created[0]!.env.SWITCHBOARD_TITLE_FILE!, "conv-cleared", "clear");
+  assert.equal(sessions.get(s.id)!.titles!.user, null);
+  const p = sessions.create({ agent: "claude", cwd: process.cwd() });
+  sessions.setCustomTitle(p.id, "Named before new");
+  await reportPi(created[1]!.env.SWITCHBOARD_TITLE_FILE!, "pi-new", "new");
+  assert.equal(sessions.get(p.id)!.titles!.user, null);
 });

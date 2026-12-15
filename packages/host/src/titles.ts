@@ -24,8 +24,9 @@ const MAX_TITLE = 500;
 
 /**
  * Harnesses with a title observer, recognised by launcher name: `claude` or `pi`, or a
- * `claude-<name>` / `pi-<name>` launcher that picks its own profile and execs the
- * harness. Only Claude accepts `--settings`; only Pi accepts `--extension`.
+ * `<harness>-<name>` launcher that picks its own profile and execs the harness.
+ * Claude takes `--settings`, Pi `--extension`. Codex is not bound: see
+ * FOLLOW-UP-DELIVERY.md for why its SessionStart hook is not enough.
  */
 export function titleHarness(executable: string): Conversation["harness"] | undefined {
   // win32.basename splits on both separators, so a Windows path is read correctly anywhere.
@@ -40,7 +41,7 @@ export function conversationKey(c: Conversation): string {
 
 /** The SessionStart hook a Claude launch carries. Node runs it, so it needs no shell. */
 export function claudeTitleHook() {
-  return { type: "command", command: process.execPath, args: [adapterFile("claude-title.mjs")], timeout: 10 };
+  return { type: "command", command: process.execPath, args: [adapterFile("session-start-title.mjs"), "claude"], timeout: 10 };
 }
 
 /** The Pi extension that reports session switches. */

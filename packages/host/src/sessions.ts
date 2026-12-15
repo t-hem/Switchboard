@@ -137,7 +137,8 @@ export class SessionManager {
    * A changed conversation ID (resume, clear, new) replaces the displayed user title with
    * the one saved for the new conversation, or drops it so the launch and harness
    * titles show through. The first observation instead adopts an existing PTY title for
-   * that conversation, so naming a terminal before its hook reports is not lost.
+   * that conversation, so naming a terminal before its hook reports is not lost, unless
+   * it reports clear/new/fork: then the named conversation is not the one reported.
    */
   #observe(runtime: SessionRuntime): SessionRuntime {
     const { session } = runtime;
@@ -155,7 +156,9 @@ export class SessionManager {
     if (previous && conversationKey(previous) === conversationKey(next)) return runtime;
     try {
       const saved = this.#titles.get(next);
-      if (!previous && session.customTitle && saved === undefined) this.#titles.set(next, session.customTitle);
+      // clear/new/fork always begin a different conversation than the one that was named.
+      const fresh = ["clear", "new", "fork"].includes(seen.source);
+      if (!previous && session.customTitle && saved === undefined && !fresh) this.#titles.set(next, session.customTitle);
       else if (saved !== undefined) session.customTitle = saved;
       else delete session.customTitle;
       session.conversation = next;

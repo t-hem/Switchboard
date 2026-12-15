@@ -329,8 +329,12 @@ export class LinuxTmuxBackend implements SessionBackend {
           entry.processIdentity ??= posixOps.processIdentity(pane.pid);
           if (!pane.dead) throw new Error("Interrupted spawn; inspect and terminate before retrying");
         }
-        if (!pane.dead && entry.processIdentity !== posixOps.processIdentity(pane.pid)) {
-          throw new Error("Pane process identity changed; refusing attachment");
+        if (!pane.dead) {
+          const current = posixOps.processIdentity(pane.pid);
+          // Gone but not yet marked dead: tmux has reaped the launcher and will report the
+          // exit on a later poll. Only a different live process is an identity change.
+          if (current === null) continue;
+          if (entry.processIdentity !== current) throw new Error("Pane process identity changed; refusing attachment");
         }
         if (pane.dead && !scope.active) {
           // tmux marks the PTY dead before waitpid supplies the exit status.
