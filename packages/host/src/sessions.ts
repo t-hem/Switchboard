@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DeliveryVersions } from "./delivery/versions.js";
-import { adapterFile } from "./tasks/adapters.js";
+import { adapterFile, vibePython } from "./tasks/adapters.js";
 import { promptHarness } from "./tasks/prompt.js";
 import { nanoid } from "nanoid";
 import type { SessionBackend, SessionHandle } from "./backends/types.js";
@@ -294,12 +294,14 @@ export class SessionManager {
     const args = [...resolvedAgent.args, ...(opts.extraArgs ?? [])];
     const env = { ...(this.registry.env as Record<string, string>) };
     const harness = titleHarness(executable);
-    // The relay expects an interactive Codex launch with known startup flags.
-    // Leave arbitrary subcommands, other transports and unverified versions alone.
-    const observeCodex = harness === "codex" && this.backend.name === "tmux" &&
-      (opts.taskMcp ? opts.taskMcp.delivery === "codex-v1" :
-        promptHarness(executable, args) === "codex" && this.#versions.forAgent("codex", executable)?.status === "verified");
-    if (harness && (harness !== "codex" || observeCodex)) {
+    const usesRelay = harness === "codex" || harness === "vibe";
+    const vibeResume = harness === "vibe" &&
+      ((args.length === 1 && ["--resume", "-c", "--continue"].includes(args[0]!)) ||
+        (args.length === 2 && args[0] === "--resume"));
+    const observeRelay = usesRelay && this.backend.name === "tmux" &&
+      (opts.taskMcp ? opts.taskMcp.delivery === `${harness}-v1` :
+        (vibeResume || promptHarness(executable, args) === harness) && this.#versions.forAgent(harness, executable)?.status === "verified");
+    if (harness && (!usesRelay || observeRelay)) {
       // Cosmetic: a title observer that cannot be prepared must not block the launch.
       try {
         const file = prepareObserver(this.#dir, id);
@@ -309,6 +311,14 @@ export class SessionManager {
         else if (harness === "codex") {
           args.unshift(adapterFile("codex-delivery.mjs"), "--observe-only", executable);
           executable = process.execPath;
+        }
+        else if (harness === "vibe") {
+          const python = vibePython(executable);
+          if (python) {
+            env.VIBE_INVOCATION_BIN ??= executable;
+            args.unshift("-I", adapterFile("vibe_delivery.py"), "--observe-only");
+            executable = python;
+          }
         }
         else if (harness === "pi") args.push("--extension", piTitleExtension());
         else {

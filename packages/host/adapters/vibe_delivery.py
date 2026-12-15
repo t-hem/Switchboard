@@ -10,12 +10,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from delivery import Deliveries
 
 
-def relay(server_args):
+SELECTIONS = {
+    "session/start": "startup",
+    "session/resume": "resume",
+    "session/continue": "resume",
+    "session/fork": "fork",
+    "session/history/clear": "clear",
+}
+
+
+def report_title(session_id, source):
+    file = os.environ.get("SWITCHBOARD_TITLE_FILE")
+    if not file:
+        return
+    tmp = f"{file}.{os.getpid()}.tmp"
+    try:
+        profile = str(Path(os.environ.get("VIBE_HOME") or Path.home() / ".vibe").expanduser().resolve())
+        record = {"harness": "vibe", "profile": profile, "id": session_id, "source": source}
+        with open(tmp, "w", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+            json.dump(record, out)
+        os.replace(tmp, file)
+    except OSError:
+        pass  # Cosmetic: keep forwarding the TUI response.
+
+
+def relay(server_args, observe_only):
     server = subprocess.Popen(server_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    deliveries = Deliveries()
+    deliveries = None if observe_only else Deliveries()
     write_lock = threading.Lock()
     session = None
-    opening = set()
+    opening = {}
+    selected = None
     injected = set()
 
     def write(line):
@@ -26,10 +51,12 @@ def relay(server_args):
     def from_tui():
         for line in sys.stdin.buffer:
             message = json.loads(line)
-            if message.get("method") in ("session/start", "session/resume", "session/fork"):
-                if session:
+            method = message.get("method")
+            params = message.get("params") or {}
+            if method in SELECTIONS and params.get("attach") is not False and params.get("kind") != "ephemeral":
+                if session and deliveries:
                     deliveries.retired = True
-                opening.add(message.get("id"))
+                opening[message["id"]] = SELECTIONS[method]
             write(line)
         server.stdin.close()
 
@@ -42,7 +69,8 @@ def relay(server_args):
                               {"entryId":entry_id, "role":"user", "content":[{"type":"text","text":item["content"]}]}]}}).encode() + b"\n")
 
     threading.Thread(target=from_tui, daemon=True).start()
-    threading.Thread(target=deliveries.poll, args=(lambda: session and not deliveries.retired, enqueue), daemon=True).start()
+    if deliveries:
+        threading.Thread(target=deliveries.poll, args=(lambda: session and not deliveries.retired, enqueue), daemon=True).start()
     for line in server.stdout:
         message = json.loads(line)
         rpc_id = message.get("id")
@@ -52,12 +80,15 @@ def relay(server_args):
                 deliveries.confirm(rpc_id.removeprefix("switchboard-"), "failed")
             continue
         if rpc_id in opening:
-            opening.remove(rpc_id)
+            source = opening.pop(rpc_id)
             target = message.get("result", {}).get("state", {}).get("session", {}).get("id")
+            if isinstance(target, str) and target and target != selected:
+                report_title(target, "new" if source == "startup" and selected else source)
+                selected = target
             if target and not session:
                 session = target
         params = message.get("params", {})
-        if message.get("method") == "history/entryAdded" and params.get("sessionId") == session:
+        if deliveries and message.get("method") == "history/entryAdded" and params.get("sessionId") == session:
             entry = params.get("entry", {})
             if entry.get("role") == "user":
                 deliveries.confirm(entry.get("id"))
@@ -67,8 +98,13 @@ def relay(server_args):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--relay"]:
-        sys.exit(relay(sys.argv[2:]))
+    args = sys.argv[1:]
+    observe_only = args[:1] == ["--observe-only"]
+    if observe_only:
+        args = args[1:]
+    if args[:1] == ["--relay"]:
+        sys.exit(relay(args[1:], observe_only))
     from vibe.cli.launcher import exec_rust_cli
     server = Path(sys.executable).with_name("vibe-app-server")
-    exec_rust_cli(sys.argv[1:], app_server_cmd=[sys.executable, "-I", str(Path(__file__).resolve()), "--relay", str(server)])
+    relay_args = ["--observe-only"] if observe_only else []
+    exec_rust_cli(args, app_server_cmd=[sys.executable, "-I", str(Path(__file__).resolve()), *relay_args, "--relay", str(server)])

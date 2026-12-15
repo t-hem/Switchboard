@@ -200,6 +200,46 @@ test("verified tmux Codex launches bind names to the selected thread across PTYs
   assert.equal(sessions.get(second.id)!.titles!.user, "Switchboard Codex");
 });
 
+test("Vibe selects titles from successful attached sessions and preserves its profile", { skip: process.platform !== "linux" }, () => {
+  const bin = fs.mkdtempSync(path.join(dir, "vibe-bin-"));
+  const binary = path.join(bin, "vibe");
+  const python = path.join(bin, "python3");
+  fs.symlinkSync("/usr/bin/python3", python);
+  fs.writeFileSync(path.join(bin, "vibe-app-server"), "");
+  fs.writeFileSync(binary, `#!${python}\nprint("vibe 3.2.3")\n`, { mode: 0o700 });
+  const { sessions, created } = setup(binary, "tmux");
+  const create = () => sessions.create({ agent: "vibe", cwd: dir });
+  const first = create();
+  assert.deepEqual(created[0]!.args, ["-I", adapterFile("vibe_delivery.py"), "--observe-only"]);
+  assert.equal(created[0]!.env.VIBE_HOME, undefined);
+  function select(index: number, method: string, id: string, params = {}, fail = false) {
+    const file = created[index]!.env.SWITCHBOARD_TITLE_FILE!;
+    const response = fail ? { error: {} } : { result: { state: { session: { id } } } };
+    const server = [
+      "import json, os, sys",
+      "for line in sys.stdin:",
+      "    response = json.loads(os.environ['FIXTURE_RESPONSE'])",
+      "    response['id'] = json.loads(line)['id']",
+      "    print(json.dumps(response), flush=True)",
+    ].join("\n");
+    execFileSync(python, ["-I", adapterFile("vibe_delivery.py"), "--observe-only", "--relay", python, "-c", server], {
+      env: { HOME: dir, SWITCHBOARD_TITLE_FILE: file, FIXTURE_RESPONSE: JSON.stringify(response) },
+      input: JSON.stringify({ method, params, id: 1 }) + "\n",
+    });
+  }
+  select(0, "session/start", "parent");
+  sessions.setCustomTitle(first.id, "Named Vibe");
+  select(0, "session/fork", "child", { attach: false });
+  select(0, "session/start", "warmup", { kind: "ephemeral" });
+  select(0, "session/resume", "missing", {}, true);
+  assert.equal(sessions.get(first.id)!.conversation!.id, "parent");
+  select(0, "session/history/clear", "fresh");
+  assert.equal(sessions.get(first.id)!.titles!.user, null);
+  const next = create();
+  select(1, "session/resume", "parent");
+  assert.equal(sessions.get(next.id)!.titles!.user, "Named Vibe");
+});
+
 test("a title is not adopted by a conversation that clear, new or fork began", async () => {
   const { sessions, created } = setup();
   const s = sessions.create({ agent: "claude", cwd: process.cwd() });

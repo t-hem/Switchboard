@@ -120,11 +120,18 @@ Two immediate signals were verified on 0.177.4 with the real TUI, a disposable C
 | Per-TUI app-server connection | Trace the request method and matching successful response in the existing task relay. Open Codex, run `/clear`, resume a saved fixture with `/resume <id>`, then `/fork`. | Startup and clear each returned a fresh `thread/start` ID. Resume returned the saved ID. Fork took the parent ID as input and returned a fresh child ID. The trace contained zero `turn/start` requests. |
 | Normal TUI status line | Set `status_line = ["session-id"]` under `[tui]` in the disposable Codex config, launch plain `codex`, and read the footer with `tmux capture-pane`. | The footer showed the full saved UUID on resume and new UUIDs after fork and clear, before any new message. The separate `terminal_title = ["session-id"]` setting shortened the UUID with an ellipsis in `#{pane_title}`. |
 
+### Vibe
+
+On verified Vibe versions, new Switchboard tmux terminals observe the installed TUI's own app-server responses. Manual sessions use the existing Vibe home, including its saved conversations. Managed tasks use their private MCP configuration and session store. Each saved title is keyed to the active Vibe home and native session ID. The relay uses a dedicated app-server process for the terminal, including on installations with experimental shared-server mode enabled.
+
+On Vibe 3.2.3, naming a conversation and selecting `/clear` gives the terminal its fallback title. Choosing the original conversation from `/resume` restores the saved title, including from a second PTY with the same Vibe home. Opening or cancelling the picker leaves the current title in place. `/fork` creates a detached child on this version, so the parent keeps its name. The observer also understands an attached fork, which selects the child's own ID.
+
+The real-TUI check used a private tmux server, a disposable Vibe home and a loopback model fixture. After seeding one conversation, clear and resume reported the expected IDs without another model request. A regression test covers title restoration across PTYs, failed selections, ephemeral sessions and detached forks. Existing terminals acquire the observer on their next launch.
+
 ### Other harnesses (not yet bound)
 
 | Harness | Signal | What binding it needs |
 | --- | --- | --- |
-| Vibe 3.2.3 | `session_start` with source `resume` and `session_id`. A pre-opened new session can defer its startup hook until first input. | Task launches replace `VIBE_HOME` with a private copy. Doing this for every manual terminal is invasive and needs a separate design. |
 | Gemini CLI | The installed hook reference lists a SessionStart resume source and a common `session_id` field. | Unverified against a live run. |
 | Antigravity and Muse | The CLIs accept an explicit conversation ID at launch. | No post-switch identity event has been found in their interactive TUIs. |
 

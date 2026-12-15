@@ -16,7 +16,7 @@ import { adapterFile } from "./tasks/adapters.js";
  * cosmetic: every failure here degrades to "no saved title".
  */
 
-export type Conversation = { harness: "claude" | "pi" | "codex"; profile: string; id: string };
+export type Conversation = { harness: "claude" | "pi" | "codex" | "vibe"; profile: string; id: string };
 
 const MAX_ID = 200;
 const MAX_PROFILE = 1024;
@@ -25,12 +25,12 @@ const MAX_TITLE = 500;
 /**
  * Harnesses with a title observer, recognised by launcher name: `claude` or `pi`, or a
  * `<harness>-<name>` launcher that picks its own profile and execs the harness.
- * Codex uses a version-gated protocol observer for the standard executable.
+ * Codex and Vibe use a version-gated protocol observer for the standard executable.
  */
 export function titleHarness(executable: string): Conversation["harness"] | undefined {
   // win32.basename splits on both separators, so a Windows path is read correctly anywhere.
   const name = path.win32.basename(executable).replace(/\.(cmd|exe|bat)$/i, "");
-  if (name === "codex") return "codex";
+  if (name === "codex" || name === "vibe") return name;
   const match = /^(claude|pi)(-[A-Za-z0-9_-]+)?$/.exec(name);
   return match ? (match[1] as Conversation["harness"]) : undefined;
 }
@@ -67,7 +67,7 @@ export function readObservation(file: string): (Conversation & { source: string 
     const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
     if (typeof raw !== "object" || raw === null) return null;
     const { harness = "claude", id, profile, source } = raw as Record<string, unknown>;
-    if (harness !== "claude" && harness !== "pi" && harness !== "codex") return null;
+    if (harness !== "claude" && harness !== "pi" && harness !== "codex" && harness !== "vibe") return null;
     if (typeof id !== "string" || !id || id.length > MAX_ID) return null;
     if (typeof profile !== "string" || profile.length > MAX_PROFILE) return null;
     return { harness, id, profile, source: typeof source === "string" ? source : "" };
