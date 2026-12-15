@@ -13,7 +13,7 @@ transport and dispatch only.
 
 The **Hosts** tab lists sessions by machine. **Applications** groups managed sessions by the source supplied by the caller. **Tasks** shows task history, results and linked PTYs. Use **Settings → Task launch checks** to inspect incoming requests and JEV decisions.
 
-Use the pencil beside a session in Hosts or Applications to rename it across devices. The terminal shows your edit first, then an explicit API label, then the automatic title. Clear the edit to restore the fallback. Tmux sessions retain the edit across daemon restarts. In Claude Code sessions the edit also follows the conversation: `/clear` falls back to the automatic title, and resuming that conversation in any terminal restores the edit (see [FOLLOW-UP-DELIVERY.md](FOLLOW-UP-DELIVERY.md#restoring-a-user-title-after-an-in-terminal-resume)).
+Use the pencil beside a session in Hosts or Applications to rename it across devices. The terminal shows your edit first, then an explicit API label, then the automatic title. Clear the edit to restore the fallback. Tmux sessions retain the edit across daemon restarts. In Claude Code and Pi sessions the edit also follows the conversation: `/clear` (Pi: `/new`) falls back to the automatic title, and resuming that conversation in any terminal restores the edit (see [FOLLOW-UP-DELIVERY.md](FOLLOW-UP-DELIVERY.md#restoring-a-user-title-after-an-in-terminal-resume)).
 
 External applications submit a harness, model and optional prompt and MCP servers to a managed Linux worker. A successful create returns the task and PTY identifiers. Applications own work selection and retry scheduling. See the [task API](GENERIC-TASK-INTAKE.md) and [follow-up support by harness](FOLLOW-UP-DELIVERY.md).
 

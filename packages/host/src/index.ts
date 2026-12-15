@@ -20,6 +20,7 @@ async function main(): Promise<void> {
   // Reuse the deployed database filename so older exit records remain available.
   const exits = config.sessionBackend === "tmux" ? new ManagedExits(path.join(configDir(),"presence.sqlite")) : undefined;
   const sessions = new SessionManager(config, registry, ledger, undefined, exits && (session => exits.record(session)));
+  sessions.sweepTitleObservers();
   const claims = new ClaimRegistry();
 
   const app = await buildServer({

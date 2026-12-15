@@ -11,7 +11,7 @@ export type Session = {
   hasLaunchLabel?: boolean;
   customTitle?: string;
   /** The harness conversation last reported in this PTY; keys the durable user-title map. */
-  conversation?: { harness: "claude"; profile: string; id: string };
+  conversation?: { harness: "claude" | "pi"; profile: string; id: string };
   /** Present on session list and detail responses from hosts with title-source support. */
   titles?: { user: string | null; harness: string | null; external: string | null };
   status: SessionStatus;

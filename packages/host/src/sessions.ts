@@ -11,7 +11,7 @@ import { configDir } from "./config.js";
 import { SCAN_BYTES, extractDisplay } from "./display.js";
 import type { DisplayFields } from "./display.js";
 import { RingBuffer } from "./ringbuffer.js";
-import { ConversationTitles, claudeTitleHook, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
+import { ConversationTitles, claudeTitleHook, piTitleExtension, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
 
 const DEFAULT_COLS = 80;
@@ -102,6 +102,21 @@ export class SessionManager {
     private readonly recordExit?: (session:Session)=>void,
   ) {
     for (const { session, handle } of backend.recover?.() ?? []) this.#register(session, handle);
+  }
+
+  /**
+   * Remove observer files left by PTYs that ended while no daemon was running. Called
+   * once by the daemon at startup, never from the constructor: tests and the recovery
+   * CLI build managers that do not see every live session.
+   */
+  sweepTitleObservers(): void {
+    try {
+      const dir = path.dirname(observerFile(this.#dir, "x"));
+      for (const name of fs.readdirSync(dir)) {
+        const live = this.#sessions.get(name.split(".")[0]!);
+        if (!live || live.session.status !== "running") fs.rmSync(path.join(dir, name), { force: true });
+      }
+    } catch { /* no observer directory yet */ }
   }
 
   list(): Session[] {
@@ -271,13 +286,16 @@ export class SessionManager {
 
     const args = [...resolvedAgent.args, ...(opts.extraArgs ?? [])];
     const env = { ...(this.registry.env as Record<string, string>) };
-    if (titleHarness(executable)) {
+    const harness = titleHarness(executable);
+    if (harness) {
       // Cosmetic: a title observer that cannot be prepared must not block the launch.
       try {
         const file = prepareObserver(this.#dir, id);
         env.SWITCHBOARD_TITLE_FILE = file;
-        // Task launches carry their own validated flags; configureMcp adds the hook there.
-        if (!opts.taskMcp) {
+        // Task launches carry their own validated flags; configureMcp adds the observer there.
+        if (opts.taskMcp) { /* configureMcp */ }
+        else if (harness === "pi") args.push("--extension", piTitleExtension());
+        else {
           const settings = file.replace(/\.json$/, ".settings.json");
           fs.writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [claudeTitleHook()] }] } }), { mode: 0o600 });
           args.push("--settings", settings);

@@ -16,20 +16,22 @@ import { adapterFile } from "./tasks/adapters.js";
  * cosmetic: every failure here degrades to "no saved title".
  */
 
-export type Conversation = { harness: "claude"; profile: string; id: string };
+export type Conversation = { harness: "claude" | "pi"; profile: string; id: string };
 
 const MAX_ID = 200;
 const MAX_PROFILE = 1024;
 const MAX_TITLE = 500;
 
 /**
- * Claude Code, invoked directly or through a `claude-<name>` launcher that sets its own
- * profile (e.g. CLAUDE_CONFIG_DIR) and execs `claude`. Only these accept `--settings`.
+ * Harnesses with a title observer, recognised by launcher name: `claude` or `pi`, or a
+ * `claude-<name>` / `pi-<name>` launcher that picks its own profile and execs the
+ * harness. Only Claude accepts `--settings`; only Pi accepts `--extension`.
  */
 export function titleHarness(executable: string): Conversation["harness"] | undefined {
   // win32.basename splits on both separators, so a Windows path is read correctly anywhere.
   const name = path.win32.basename(executable).replace(/\.(cmd|exe|bat)$/i, "");
-  return /^claude(-[A-Za-z0-9_-]+)?$/.test(name) ? "claude" : undefined;
+  const match = /^(claude|pi)(-[A-Za-z0-9_-]+)?$/.exec(name);
+  return match ? (match[1] as Conversation["harness"]) : undefined;
 }
 
 export function conversationKey(c: Conversation): string {
@@ -39,6 +41,11 @@ export function conversationKey(c: Conversation): string {
 /** The SessionStart hook a Claude launch carries. Node runs it, so it needs no shell. */
 export function claudeTitleHook() {
   return { type: "command", command: process.execPath, args: [adapterFile("claude-title.mjs")], timeout: 10 };
+}
+
+/** The Pi extension that reports session switches. */
+export function piTitleExtension(): string {
+  return adapterFile("pi-title.mjs");
 }
 
 /** Where a PTY's hook reports its current conversation. Derived, so it survives restart. */
@@ -58,10 +65,11 @@ export function readObservation(file: string): (Conversation & { source: string 
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
     if (typeof raw !== "object" || raw === null) return null;
-    const { id, profile, source } = raw as Record<string, unknown>;
+    const { harness = "claude", id, profile, source } = raw as Record<string, unknown>;
+    if (harness !== "claude" && harness !== "pi") return null;
     if (typeof id !== "string" || !id || id.length > MAX_ID) return null;
     if (typeof profile !== "string" || profile.length > MAX_PROFILE) return null;
-    return { harness: "claude", id, profile, source: typeof source === "string" ? source : "" };
+    return { harness, id, profile, source: typeof source === "string" ? source : "" };
   } catch {
     return null;
   }

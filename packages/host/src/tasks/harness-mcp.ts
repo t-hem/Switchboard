@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { adapterFile } from "./adapters.js";
-import { claudeTitleHook } from "../titles.js";
+import { claudeTitleHook, piTitleExtension } from "../titles.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,6 +49,7 @@ export function configureMcp(
         [...new Set(["report_result", ...binding.tools])].join(","),
       );
     flags.push("--extension", fileURLToPath(new URL("./pi-extension.js", import.meta.url)));
+    if (env.SWITCHBOARD_TITLE_FILE) flags.push("--extension", piTitleExtension());
   } else if (harness === "claude") {
     const title = env.SWITCHBOARD_TITLE_FILE ? [{ hooks:[claudeTitleHook()] }] : [];
     if (binding.delivery === "claude-v1") {

@@ -103,3 +103,66 @@ test("task launches put the title hook in their own settings", () => {
   const hooks = JSON.parse(fs.readFileSync(delivery.args[delivery.args.indexOf("--settings") + 1]!, "utf8")).hooks;
   assert.equal(hooks.SessionStart.length, 2);
 });
+
+async function reportPi(file: string, id: string, reason: string, profile?: string) {
+  // Load the real extension with a stand-in for Pi's API and fire session_start.
+  const prev = { file: process.env.SWITCHBOARD_TITLE_FILE, dir: process.env.PI_CODING_AGENT_DIR };
+  process.env.SWITCHBOARD_TITLE_FILE = file;
+  if (profile === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = profile;
+  try {
+    const { default: extension } = await import(adapterFile("pi-title.mjs") + "?t=" + Math.random());
+    let handler: ((e: unknown, ctx: unknown) => void) | undefined;
+    extension({ on: (name: string, fn: typeof handler) => { if (name === "session_start") handler = fn; } });
+    handler!({ reason }, { sessionManager: { getSessionId: () => id } });
+  } finally {
+    if (prev.file === undefined) delete process.env.SWITCHBOARD_TITLE_FILE; else process.env.SWITCHBOARD_TITLE_FILE = prev.file;
+    if (prev.dir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = prev.dir;
+  }
+}
+
+test("Pi sessions keep their title across /new and /resume", async () => {
+  assert.equal(titleHarness("/x/pi"), "pi");
+  assert.equal(titleHarness("C:\\x\\pi.cmd"), "pi");
+  assert.equal(titleHarness("/x/pip"), undefined);
+  const { sessions, created } = setup("/home/u/.local/bin/pi");
+  const s = sessions.create({ agent: "pi", cwd: process.cwd() });
+  const req = created[0]!;
+  assert.equal(req.args[req.args.indexOf("--extension") + 1], adapterFile("pi-title.mjs"));
+  assert.ok(!req.args.includes("--settings"));
+  const file = req.env.SWITCHBOARD_TITLE_FILE!;
+
+  await reportPi(file, "pi-1", "startup");
+  assert.deepEqual(sessions.get(s.id)!.conversation, { harness: "pi", profile: "", id: "pi-1" });
+  sessions.setCustomTitle(s.id, "Pi named");
+  await reportPi(file, "pi-1", "reload");
+  assert.equal(sessions.get(s.id)!.titles!.user, "Pi named");
+  await reportPi(file, "pi-2", "new");
+  assert.equal(sessions.get(s.id)!.titles!.user, null);
+  await reportPi(file, "pi-1", "resume");
+  assert.equal(sessions.get(s.id)!.titles!.user, "Pi named");
+  // A Claude conversation with the same ID is a different conversation.
+  const c = sessions.create({ agent: "claude", cwd: process.cwd() });
+  report(created[1]!.env.SWITCHBOARD_TITLE_FILE!, "pi-1", "resume", "");
+  assert.equal(sessions.get(c.id)!.titles!.user, null);
+});
+
+test("Pi task launches load the title extension after their own", () => {
+  const env = { SWITCHBOARD_TITLE_FILE: path.join(dir, "y.json") };
+  const binding = { token: "t", servers: [{ name: "switchboard", url: "http://127.0.0.1:1/mcp" }], tools: ["read"] };
+  const { args } = configureMcp(path.join(dir, "m3"), "pi", binding as never, [], env);
+  const extensions = args.flatMap((a, i) => (a === "--extension" ? [args[i + 1]] : []));
+  assert.equal(extensions.length, 2);
+  assert.equal(extensions[1], adapterFile("pi-title.mjs"));
+});
+
+test("observer files of sessions that are gone are swept only on request", () => {
+  const stale = path.join(dir, "conversations", "goneSession.json");
+  fs.mkdirSync(path.dirname(stale), { recursive: true });
+  fs.writeFileSync(stale, "{}");
+  fs.writeFileSync(stale.replace(/\.json$/, ".settings.json"), "{}");
+  const { sessions } = setup();
+  assert.ok(fs.existsSync(stale), "constructing a manager must not sweep");
+  sessions.sweepTitleObservers();
+  assert.ok(!fs.existsSync(stale));
+  assert.ok(!fs.existsSync(stale.replace(/\.json$/, ".settings.json")));
+});

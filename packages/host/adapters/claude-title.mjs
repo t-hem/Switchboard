@@ -12,6 +12,7 @@ process.stdin.on("end", () => {
     const event = JSON.parse(input);
     if (!file || event.agent_id || typeof event.session_id !== "string") return;
     const record = {
+      harness: "claude",
       id: event.session_id,
       source: typeof event.source === "string" ? event.source : "",
       // The launcher may choose the account; the hook sees the environment it chose.
