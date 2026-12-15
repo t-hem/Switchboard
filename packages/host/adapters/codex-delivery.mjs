@@ -1,13 +1,16 @@
 // One local TUI connection owns one app-server. Observe the actual conversation
 // selected by that client, including a thread start with an empty prompt.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { WebSocketServer } from "ws";
 
-const [binary, ...args] = process.argv.slice(2);
+const observeOnly = process.argv[2] === "--observe-only";
+const [binary, ...args] = process.argv.slice(observeOnly ? 3 : 2);
+const titleFile = process.env.SWITCHBOARD_TITLE_FILE;
+const profile = process.env.CODEX_HOME ?? "";
 const dir = mkdtempSync("/tmp/switchboard-codex-");
 const socket = path.join(dir, "rpc");
 const options = [];
@@ -33,11 +36,14 @@ ws.on("connection", client => {
   if (server) return client.close();
   server = spawn(binary, ["app-server", "--stdio", ...options], {stdio:["pipe","pipe","inherit"]});
   let startId, thread, busy = false, pending, outcome, polling = false;
+  const selections = new Map();
+  let selectedThread;
   const ready = () => thread && !busy && !retiring && client.readyState === 1;
   const send = frame => server.stdin.write(JSON.stringify(frame)+"\n");
   client.on("message", data => {
     const frame = JSON.parse(data);
     if (["thread/start","thread/resume","thread/fork"].includes(frame.method) && !frame.params?.ephemeral) {
+      if (titleFile) selections.set(frame.id, frame.method);
       if (startId !== undefined || thread || frame.method !== "thread/start") retiring = true;
       else startId = frame.id;
     }
@@ -46,6 +52,20 @@ ws.on("connection", client => {
   });
   createInterface({input:server.stdout}).on("line", line => {
     const frame = JSON.parse(line);
+    if (!frame.method && selections.has(frame.id)) {
+      const method = selections.get(frame.id);
+      selections.delete(frame.id);
+      const id = frame.result?.thread?.id;
+      if (typeof id === "string" && id && id !== selectedThread) {
+        const source = method === "thread/start" ? (selectedThread ? "new" : "startup") : method.slice("thread/".length);
+        const tmp = titleFile + "." + process.pid + ".tmp";
+        try {
+          writeFileSync(tmp, JSON.stringify({ harness: "codex", id, profile, source }), { mode: 0o600 });
+          renameSync(tmp, titleFile);
+        } catch { /* Title persistence must never interrupt the terminal. */ }
+        selectedThread = id;
+      }
+    }
     if (startId !== undefined && frame.id === startId && !frame.method) {
       thread = frame.result?.thread?.id;
       startId = undefined;
@@ -65,6 +85,10 @@ ws.on("connection", client => {
   });
   server.on("exit", () => client.close());
   server.stdin.on("error", () => client.close());
+  if (observeOnly) {
+    client.on("close", () => server.kill());
+    return;
+  }
   const timer = setInterval(async () => {
     if (polling) return;
     polling = true;
@@ -90,7 +114,7 @@ ws.on("connection", client => {
 });
 process.on("exit", () => { server?.kill(); rmSync(dir,{recursive:true,force:true}); });
 listener.listen(socket, () => {
-  tui = spawn(binary, ["--remote","unix://"+socket,...args], {stdio:"inherit"});
+  tui = spawn(binary, ["--remote","unix://"+socket,"--cd",process.cwd(),...args], {stdio:"inherit"});
   tui.on("exit", code => process.exit(code ?? 1));
   tui.on("error", () => process.exit(1));
 });

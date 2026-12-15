@@ -86,7 +86,15 @@ The daemon reads that file when sessions are listed or read:
 
 A conversation cleared or replaced before its first message cannot be resumed. Profiles keep IDs from separate accounts apart. Two PTYs showing one conversation share one entry. PTYs started before this change have no hook: their titles were backfilled into the map from Claude's `sessions/<pid>.json` records (with process start time verified). A rename made in such a PTY does not update the map until the conversation is resumed in a new PTY.
 
-### Codex (investigated, not bound)
+### Codex
+
+New tmux sessions launched with the standard `codex` executable use the verified Codex app-server relay. Manual launches accept the same interactive startup flag pairs as the task launcher (model and profile) and run the relay in observation-only mode. Task launches with `codex-v1` delivery use their existing relay. Both pass the PTY working directory to the TUI so the resume picker can resolve its current workspace.
+
+The relay matches each non-ephemeral thread selection to its successful response and writes the returned thread ID to the private per-PTY observer file. The title map uses `CODEX_HOME` and the thread ID. Resuming a named thread restores its user title on the next sessions read, before any model turn. Clear and fork select separate IDs. Switching away from a managed task still retires follow-up delivery for that task while title observation continues.
+
+The relay runs a private app-server per terminal. Features that require the shared Codex background server, such as addressing a live conversation through `codex queue`, may be unavailable in these terminals. Existing PTYs keep their original launcher. To bind a title from an older Codex PTY, resume the thread in a newly launched observed PTY and set its title once. Direct backends, unverified versions and custom manual commands keep the standard launch path.
+
+#### Investigation on Codex 0.177.4
 
 Codex 0.177.4 was tested with the shared hook script (`session-start-title.mjs codex`), injected as `-c hooks.SessionStart=[{hooks=[{type="command",command="\"<node>\" \"<adapters>/session-start-title.mjs\" codex",timeout=10}]}]`. Switchboard no longer injects it. The findings:
 
@@ -111,8 +119,6 @@ Two immediate signals were verified on 0.177.4 with the real TUI, a disposable C
 | --- | --- | --- |
 | Per-TUI app-server connection | Trace the request method and matching successful response in the existing task relay. Open Codex, run `/clear`, resume a saved fixture with `/resume <id>`, then `/fork`. | Startup and clear each returned a fresh `thread/start` ID. Resume returned the saved ID. Fork took the parent ID as input and returned a fresh child ID. The trace contained zero `turn/start` requests. |
 | Normal TUI status line | Set `status_line = ["session-id"]` under `[tui]` in the disposable Codex config, launch plain `codex`, and read the footer with `tmux capture-pane`. | The footer showed the full saved UUID on resume and new UUIDs after fork and clear, before any new message. The separate `terminal_title = ["session-id"]` setting shortened the UUID with an ellipsis in `#{pane_title}`. |
-
-For automatic restoration, prefer the per-TUI protocol response on verified relay versions. A successful resume supplies the exact ID for the existing profile-scoped title lookup. Clear and fork supply their own IDs. Task-created terminals already use the relay when delivery is enabled. Manual terminals still need a per-TUI observer. The status line provides an opt-in check on a plain terminal, but a modal can hide the footer, and a UUID printed in a transcript does not establish which thread is active. Neither signal is wired to Codex title restoration yet.
 
 ### Other harnesses (not yet bound)
 

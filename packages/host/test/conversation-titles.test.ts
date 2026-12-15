@@ -20,9 +20,9 @@ process.env.SWITCHBOARD_DIR = dir;
 function fakeHandle(pid: number): SessionHandle {
   return { pid, onData: () => undefined, onExit: () => undefined, write: () => undefined, resize: () => undefined, signal: () => undefined, disconnect: () => undefined };
 }
-function setup(executable = "/usr/local/bin/claude-2") {
+function setup(executable = "/usr/local/bin/claude-2", name: SessionBackend["name"] = "direct") {
   const created: SpawnRequest[] = [];
-  const backend: SessionBackend = { name: "direct", persistent: false, create(r) { created.push(r); return fakeHandle(10 + created.length); } };
+  const backend: SessionBackend = { name, persistent: false, create(r) { created.push(r); return fakeHandle(10 + created.length); } };
   const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [] };
   const registry = { resolved: () => ({ args: [] as string[] }), executablePath: () => executable, env: {}, config: { agents: {} } };
   const sessions = new SessionManager(hostConfig as never, registry as never, { add: () => undefined, remove: () => undefined } as never, backend);
@@ -166,13 +166,38 @@ test("observer files of sessions that are gone are swept only on request", () =>
   assert.ok(!fs.existsSync(stale.replace(/\.json$/, ".settings.json")));
 });
 
-test("Codex is not given a title observer", () => {
-  assert.equal(titleHarness("/x/codex"), undefined);
+test("direct Codex launches keep native arguments", () => {
+  assert.equal(titleHarness("/x/codex"), "codex");
   const { sessions, created } = setup("/usr/bin/codex");
   sessions.create({ agent: "codex", cwd: process.cwd() });
   // Any -c override puts Codex in embedded mode, away from its shared background server.
   assert.deepEqual(created[0]!.args, []);
   assert.equal(created[0]!.env.SWITCHBOARD_TITLE_FILE, undefined);
+});
+
+test("verified tmux Codex launches bind names to the selected thread across PTYs", () => {
+  const binary = path.join(dir, "codex");
+  fs.writeFileSync(binary, "#!/bin/sh\necho codex-cli 0.177.4\n", { mode: 0o700 });
+  const { sessions, created } = setup(binary, "tmux");
+  const create = () => sessions.create({ agent: "codex", cwd: process.cwd() });
+  const first = create();
+  assert.deepEqual(created[0]!.args, [adapterFile("codex-delivery.mjs"), "--observe-only", binary]);
+  function select(index: number, id: string, source: string) {
+    const file = created[index]!.env.SWITCHBOARD_TITLE_FILE!;
+    fs.writeFileSync(file + ".tmp", JSON.stringify({ harness: "codex", profile: "", id, source }));
+    fs.renameSync(file + ".tmp", file);
+  }
+  select(0, "parent", "startup");
+  sessions.setCustomTitle(first.id, "Switchboard Codex");
+  select(0, "child", "fork");
+  assert.equal(sessions.get(first.id)!.titles!.user, null);
+  select(0, "parent", "resume");
+  assert.equal(sessions.get(first.id)!.titles!.user, "Switchboard Codex");
+  select(0, "empty", "new");
+  assert.equal(sessions.get(first.id)!.titles!.user, null);
+  const second = create();
+  select(1, "parent", "resume");
+  assert.equal(sessions.get(second.id)!.titles!.user, "Switchboard Codex");
 });
 
 test("a title is not adopted by a conversation that clear, new or fork began", async () => {

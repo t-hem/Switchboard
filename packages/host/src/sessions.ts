@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { DeliveryVersions } from "./delivery/versions.js";
+import { adapterFile } from "./tasks/adapters.js";
+import { promptHarness } from "./tasks/prompt.js";
 import { nanoid } from "nanoid";
 import type { SessionBackend, SessionHandle } from "./backends/types.js";
 
@@ -92,6 +95,7 @@ export class SessionManager {
   readonly #sessions = new Map<string, SessionRuntime>();
   #shuttingDown = false;
   readonly #dir = configDir();
+  readonly #versions = DeliveryVersions.in(this.#dir);
   readonly #titles = new ConversationTitles(path.join(this.#dir, "conversation-titles.json"));
 
   constructor(
@@ -254,7 +258,7 @@ export class SessionManager {
     const resolvedAgent = this.registry.resolved(opts.agent);
     if (!resolvedAgent) throw new SessionError(`unknown agent: ${opts.agent}`, 400);
 
-    const executable = this.registry.executablePath(opts.agent);
+    let executable = this.registry.executablePath(opts.agent);
     if (!executable) {
       throw new SessionError(`agent is not installed on this host: ${opts.agent}`, 400);
     }
@@ -290,13 +294,22 @@ export class SessionManager {
     const args = [...resolvedAgent.args, ...(opts.extraArgs ?? [])];
     const env = { ...(this.registry.env as Record<string, string>) };
     const harness = titleHarness(executable);
-    if (harness) {
+    // The relay expects an interactive Codex launch with known startup flags.
+    // Leave arbitrary subcommands, other transports and unverified versions alone.
+    const observeCodex = harness === "codex" && this.backend.name === "tmux" &&
+      (opts.taskMcp ? opts.taskMcp.delivery === "codex-v1" :
+        promptHarness(executable, args) === "codex" && this.#versions.forAgent("codex", executable)?.status === "verified");
+    if (harness && (harness !== "codex" || observeCodex)) {
       // Cosmetic: a title observer that cannot be prepared must not block the launch.
       try {
         const file = prepareObserver(this.#dir, id);
         env.SWITCHBOARD_TITLE_FILE = file;
         // Task launches carry their own validated flags; configureMcp adds the observer there.
         if (opts.taskMcp) { /* configureMcp */ }
+        else if (harness === "codex") {
+          args.unshift(adapterFile("codex-delivery.mjs"), "--observe-only", executable);
+          executable = process.execPath;
+        }
         else if (harness === "pi") args.push("--extension", piTitleExtension());
         else {
           const settings = file.replace(/\.json$/, ".settings.json");
