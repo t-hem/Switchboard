@@ -113,6 +113,8 @@ ws.on("connection", client => {
   client.on("close", () => { clearInterval(timer); server.kill(); });
 });
 process.on("exit", () => { server?.kill(); rmSync(dir,{recursive:true,force:true}); });
+// Closing a PTY signals the whole scope; Node skips "exit" handlers on a fatal signal.
+for (const signal of ["SIGTERM","SIGHUP"]) process.on(signal, () => process.exit(128 + (signal === "SIGTERM" ? 15 : 1)));
 listener.listen(socket, () => {
   tui = spawn(binary, ["--remote","unix://"+socket,"--cd",process.cwd(),...args], {stdio:"inherit"});
   tui.on("exit", code => process.exit(code ?? 1));
