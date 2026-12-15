@@ -122,3 +122,19 @@ export async function captureTerminal(socket: string, target: string): Promise<T
     mouseModes: [],
   };
 }
+
+/**
+ * A pane title the workload actually chose, or undefined for one tmux made up.
+ *
+ * tmux starts every pane titled with the host name, and, for screen compatibility,
+ * turns any APC sequence (ESC _ ... ESC \) into the pane title. Harnesses send APC
+ * to probe for kitty graphics support at startup (Claude Code sends
+ * `ESC _ G i=31,s=1,v=1,a=q,t=d,f=24;AAAA ESC \`), so until they set a real title the
+ * pane reads as that probe. Neither is a title, so both are ignored.
+ */
+export function workloadPaneTitle(title: string, hostname: string): string | undefined {
+  if (!title || title === hostname) return undefined;
+  // Kitty graphics control data: G, then comma-separated single-letter keys, then an optional payload.
+  if (/^G[A-Za-z]=[^,;]*(,[A-Za-z]=[^,;]*)*(;|$)/.test(title)) return undefined;
+  return title;
+}

@@ -137,3 +137,14 @@ test("snapshot renderer keeps mouse modes out of the terminal but exposes them",
     assert.ok(!writes.slice(-1)[0]!.includes("\x1b[?100"), "reset writes no mode sequences");
   } finally {renderer.dispose();term.dispose();}
 });
+
+test("tmux-invented pane titles are not reported as the workload's title", async () => {
+  const { workloadPaneTitle } = await import("../src/platform/tmux-display.ts");
+  assert.equal(workloadPaneTitle("Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "box"), undefined);
+  assert.equal(workloadPaneTitle("Ga=d", "box"), undefined);
+  assert.equal(workloadPaneTitle("box", "box"), undefined);
+  assert.equal(workloadPaneTitle("", "box"), undefined);
+  assert.equal(workloadPaneTitle("✳ Kaizo Ironmon next steps", "box"), "✳ Kaizo Ironmon next steps");
+  assert.equal(workloadPaneTitle("Gym leader plan", "box"), "Gym leader plan");
+  assert.equal(workloadPaneTitle("G=2 notes", "box"), "G=2 notes");
+});

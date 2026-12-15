@@ -3,6 +3,7 @@ import { configureMcp } from "../tasks/harness-mcp.js";
 import { promptHarness } from "../tasks/prompt.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import * as pty from "node-pty";
 import type { HostConfig, Session } from "../types.js";
@@ -11,7 +12,7 @@ import { RecoveryRegistry, isRecoveryEntry, type RecoveryEntry } from "../backen
 import { posixOps } from "./posix.js";
 import { ptyChunkToBytes } from "../ptybytes.js";
 import { TmuxQueryFilter } from "./tmux-queries.js";
-import { captureTerminal, TmuxInputModes } from "./tmux-display.js";
+import { captureTerminal, TmuxInputModes, workloadPaneTitle } from "./tmux-display.js";
 
 type Pane = { target: string; pid: number; dead: boolean; exitCode: number | null; metadata: string; title: string };
 /**
@@ -139,9 +140,9 @@ export class LinuxTmuxBackend implements SessionBackend {
     try {
       for (const pane of this.#panes()) {
         const prefix = `sw-${this.#config.ownerId}-`;
-        if (pane.target.startsWith(prefix) && pane.title) {
-          this.#titles.set(pane.target.slice(prefix.length), pane.title);
-        }
+        // A made-up title keeps the last real one rather than replacing it.
+        const title = workloadPaneTitle(pane.title, os.hostname());
+        if (pane.target.startsWith(prefix) && title) this.#titles.set(pane.target.slice(prefix.length), title);
         let raw: unknown;
         try { raw = JSON.parse(Buffer.from(pane.metadata, "base64").toString()); } catch { raw = null; }
         if (!isRecoveryEntry(raw) || raw.ownerId !== this.#config.ownerId || raw.target !== pane.target) {
