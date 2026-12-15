@@ -1,4 +1,5 @@
-import { harnessVersion, isDeliveryAdapter, vibePython } from "./tasks/adapters.js";
+import { isDeliveryAdapter } from "./tasks/adapters.js";
+import { DeliveryVersions } from "./delivery/versions.js";
 import fs from "node:fs";
 import { object, toolName } from "./tasks/launch-request.js";
 import type { Binding } from "./tasks/result-mcp.js";
@@ -59,6 +60,9 @@ export type ServerDeps = {
   claims: ClaimRegistry;
   exits?:import("./tasks/managed-exits.js").ManagedExits;
   version: string;
+  /** Defaults to delivery-checks.json in the config directory. */
+  deliveryVersions?: import("./delivery/versions.js").DeliveryVersions;
+  deliveryChecks?: import("./delivery/runner.js").DeliveryCheckRunner;
 };
 
 type IdParams = { id: string };
@@ -96,6 +100,7 @@ function asStringArray(v: unknown): string[] | undefined {
 }
 
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
+  const deliveryVersions = deps.deliveryVersions ?? DeliveryVersions.in(configDir());
   const app = Fastify({ logger: false });
 
   // The token is the gate and the tailnet is the network boundary, so the browser
@@ -187,10 +192,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const def = deps.registry.resolved(agent.name);
       const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
       const executable = deps.registry.executablePath(agent.name) ?? "";
-      const native = harness === "vibe" && vibePython(executable) && /\b3\.2\.1\b/.test(harnessVersion(executable)) ? "vibe-v1"
-        : harness === "codex" && /^codex-cli 0\.174\.0$/.test(harnessVersion(executable)) ? "codex-v1"
-        : harness === "claude" && /^2\.1\.340 \(Claude Code\)$/.test(harnessVersion(executable)) ? "claude-v1" : undefined;
-      return harness ? { ...agent, promptHarness: harness, deliveryAdapter:native } : agent;
+      // Version-sensitive adapters are enabled only for a version that passed the
+      // delivery check; `delivery` says why one is off. See delivery/versions.ts.
+      const delivery = harness ? deliveryVersions.forAgent(harness, executable) : undefined;
+      const native = delivery?.status === "verified" ? delivery.adapter : undefined;
+      return harness ? { ...agent, promptHarness: harness, deliveryAdapter:native, ...(delivery && { delivery }) } : agent;
     }),
     taskHistory:!!taskStore, taskMcpVersion:1, piDeliveryVersion:1,
     sessionCount: deps.sessions.count,
@@ -608,6 +614,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
     // Process bookkeeping (not session history): pids this daemon spawned that
     // outlived a previous, unclean shutdown.
+    // Run an adapter's delivery check against the installed harness (about a minute).
+    // For operators and monitors that notice an unverified version; results land in
+    // /health and delivery-checks.json.
+    if (deps.deliveryChecks) {
+      const checks = deps.deliveryChecks;
+      api.get("/delivery-checks", async () => checks.list());
+      api.post<{ Params: { agent: string } }>("/delivery-checks/:agent", async (req, reply) => {
+        const started = checks.start(req.params.agent);
+        if ("error" in started) return reply.code(started.status).send({ error: started.error });
+        return reply.code(202).send(started);
+      });
+    }
+
     api.get("/orphans", async () => deps.ledger.orphans);
 
     api.post<{ Body: KillOrphansBody }>("/orphans/kill", async (req) => {

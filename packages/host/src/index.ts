@@ -8,6 +8,8 @@ import { SessionLedger } from "./ledger.js";
 import { ClaimRegistry } from "./claim.js";
 import { AgentRegistry } from "./registry.js";
 import { buildServer } from "./server.js";
+import { DeliveryCheckRunner } from "./delivery/runner.js";
+import { DeliveryVersions } from "./delivery/versions.js";
 import { SessionManager } from "./sessions.js";
 
 const require = createRequire(import.meta.url);
@@ -23,6 +25,9 @@ async function main(): Promise<void> {
   sessions.sweepTitleObservers();
   const claims = new ClaimRegistry();
 
+  // Delivery checks run harnesses in a private tmux server, as managed launches do.
+  const deliveryVersions = DeliveryVersions.in(configDir());
+  const deliveryChecks = config.sessionBackend === "tmux" ? new DeliveryCheckRunner(registry, deliveryVersions) : undefined;
   const app = await buildServer({
     hostConfig: config,
     registry,
@@ -31,10 +36,17 @@ async function main(): Promise<void> {
     claims,
     exits,
     version: pkg.version,
+    deliveryVersions,
+    deliveryChecks,
   });
 
   if (exits) app.addHook("onClose", async () => exits.close());
   await app.listen({ port: config.port, host: "0.0.0.0" });
+  // Report harness versions that fall off the verified list, now and after updates.
+  if (deliveryChecks) {
+    deliveryChecks.watch();
+    setInterval(() => deliveryChecks.watch(), 10 * 60_000).unref();
+  }
 
   // Typing-stall diagnostics: one stdout line whenever the main thread is
   // blocked long enough for every client to feel it. See src/latency.ts.

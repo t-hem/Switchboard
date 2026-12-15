@@ -49,7 +49,7 @@ A duplicate response includes the original identifiers:
 
 Supply the source in the submission body. On task reads, receipt lookups, stop requests and follow-up deliveries, send `X-Switchboard-Source` alongside the same bearer. The Tasks source filter lists distinct sources from the selected host’s complete stored task history.
 
-Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. On workers with a supported adapter, use the task and session IDs from the create response for a later prompt. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. See the [verified harness versions and delivery mechanisms](FOLLOW-UP-DELIVERY.md#harness-support). The `report_result` tool records final findings.
+Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. On workers with a supported adapter, use the task and session IDs from the create response for a later prompt. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. See the [delivery mechanisms](FOLLOW-UP-DELIVERY.md#harness-support) and how [verified harness versions](FOLLOW-UP-DELIVERY.md#verified-versions) are checked. The `report_result` tool records final findings.
 
 ## Tasks and results
 

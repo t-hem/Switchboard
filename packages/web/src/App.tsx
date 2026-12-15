@@ -6,6 +6,7 @@ import { HostSetup } from "./components/HostSetup.tsx";
 import { NewSessionModal } from "./components/NewSessionModal.tsx";
 import { DriftBanner, DriftReview } from "./components/AgentSync.tsx";
 import { OrphanBanner } from "./components/OrphanBanner.tsx";
+import { DeliveryBanner } from "./components/DeliveryBanner.tsx";
 import { SessionList } from "./components/SessionList.tsx";
 import { Settings } from "./components/Settings.tsx";
 import { TerminalView } from "./components/TerminalView.tsx";
@@ -159,6 +160,7 @@ export function App() {
       )}
 
       <OrphanBanner states={orderedStates} onDone={refresh} />
+      <DeliveryBanner states={orderedStates} onDone={refresh} />
       {drift && !reviewOpen && (
         <DriftBanner drift={drift} states={orderedStates} onReview={() => setReviewOpen(true)} />
       )}

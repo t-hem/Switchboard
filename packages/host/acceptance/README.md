@@ -11,6 +11,7 @@ Run the host unit and integration suite with `npm test`. The scripts below also 
 | `restart.mjs` | Linux persistent sessions across SIGTERM/SIGKILL, crashes, owner/socket loss, offline CLI, and (with `--browser`) real Chromium attach/resize/takeover | tmux 3.2a+ and the owner service setup |
 | `task-launch.mjs` | Application launch, deduplication, results and two-daemon restart | Linux user systemd, tmux and built host |
 | `pi-mcp.mjs` | Managed MCP tools against a local model fixture | Installed Pi |
+| `npm run check:delivery` | Codex, Claude and Vibe follow-up delivery through the real adapters against a local model fixture; records the verified version (see [FOLLOW-UP-DELIVERY.md](../../../FOLLOW-UP-DELIVERY.md#verified-versions)) | tmux, built host, the installed harnesses |
 
 ## Running them
 

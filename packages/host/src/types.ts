@@ -95,7 +95,13 @@ export type HealthResponse = {
   hostLabel: string;
   platform: NodeJS.Platform;
   version: string;
-  agents: { name: string; available: boolean; promptHarness?: import("./tasks/prompt.js").PromptHarness }[];
+  agents: {
+    name: string; available: boolean; promptHarness?: import("./tasks/prompt.js").PromptHarness;
+    /** The adapter follow-up delivery uses on this host, when one is enabled. */
+    deliveryAdapter?: string;
+    /** Why a version-gated adapter is on or off: installed version against verified versions. */
+    delivery?: import("./delivery/versions.js").DeliveryStatus;
+  }[];
   sessionCount: number;
   /** Which backend this host spawns into. A display fact about the host, so the
    *  client can say it once per host instead of inferring it from each session. */

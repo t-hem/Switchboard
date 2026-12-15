@@ -28,7 +28,21 @@ export type Session = {
   title?: string;
 };
 
-export type AgentInfo = { name: string; available: boolean };
+/** Why a version-gated follow-up delivery adapter is on or off on a host. */
+export type DeliveryStatus = {
+  adapter: string;
+  version: string | null;
+  status: "verified" | "unverified" | "failed";
+  verifiedVersions: string[];
+  lastCheck?: { passed: boolean; at: number; detail: string };
+};
+
+export type AgentInfo = { name: string; available: boolean; deliveryAdapter?: string; delivery?: DeliveryStatus };
+
+export type DeliveryCheckRun = {
+  id: string; agent: string; adapter: string; version: string | null;
+  state: "running" | "passed" | "failed"; detail?: string; startedAt: number; finishedAt?: number;
+};
 
 export type Health = {
   taskHistory?:boolean;

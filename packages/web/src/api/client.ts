@@ -6,6 +6,7 @@ import type {
   HostEntry,
   Orphan,
   OrphanKillResult,
+  DeliveryCheckRun,
   Session,
 } from "../types.ts";
 
@@ -125,6 +126,9 @@ export const api = {
       8000,
     ),
 
+  deliveryChecks: (entry: HostEntry) => request<DeliveryCheckRun[]>(entry, "/delivery-checks"),
+  startDeliveryCheck: (entry: HostEntry, agent: string) =>
+    request<DeliveryCheckRun>(entry, "/delivery-checks/" + encodeURIComponent(agent), { method: "POST" }),
   killOrphans: (entry: HostEntry, ids?: string[]): Promise<OrphanKillResult[]> =>
     request(entry, "/orphans/kill", { method: "POST", body: JSON.stringify({ ids }) }, 15000),
 };

@@ -25,13 +25,44 @@ A 202 response contains the delivery ID. Poll the same URL with `/{deliveryId}` 
 | Harness | How a follow-up reaches the agent | Receipt evidence |
 | --- | --- | --- |
 | Pi | The managed Pi extension checks for idle state, editor drafts and UI prompts. Authorized immediate requests can steer an active turn. | Matching Pi message-end event. |
-| Vibe 3.2.1 | The launch adapter relays the TUI's existing app-server stream and sends `session/turn/enqueue` for the bound session. | Matching user entry ID and session in `history/entryAdded`. |
-| Codex 0.174.0 | A private Unix socket connects the original TUI to its app-server. The relay observes the thread ID and submits a literal text turn when idle. | Completed user item carrying the delivery UUID in that thread. |
-| Claude Code 2.1.340 | A session-scoped hook wakes the conversation and asks Claude to read the pending message using `mcp__switchboard__receive_followup`. The caller's content travels in the tool response. | A matching PostToolUse event verifies the returned content. If the model skips the tool, the receipt stays uncertain. |
+| Vibe | The launch adapter relays the TUI's existing app-server stream and sends `session/turn/enqueue` for the bound session. | Matching user entry ID and session in `history/entryAdded`. |
+| Codex | A private Unix socket connects the original TUI to its app-server. The relay observes the thread ID and submits a literal text turn when idle. | Completed user item carrying the delivery UUID in that thread. |
+| Claude Code | A session-scoped hook wakes the conversation and asks Claude to read the pending message using `mcp__switchboard__receive_followup`. The caller's content travels in the tool response. | A matching PostToolUse event verifies the returned content. If the model skips the tool, the receipt stays uncertain. |
 
-Choose `active` for ordinary input or `immediate` for queue priority. Only Pi supports `interrupt: true`, with `mode: "immediate"` and `allowDeliveryInterrupt` on the sender's configured route. Codex, Claude and Vibe advertise support for the exact versions listed. Claude requires workspace trust for hooks. Its wake listener rearms on SessionStart or Stop and can wait up to seven days between events.
+Choose `active` for ordinary input or `immediate` for queue priority. Only Pi supports `interrupt: true`, with `mode: "immediate"` and `allowDeliveryInterrupt` on the sender's configured route. Claude requires workspace trust for hooks. Its wake listener rearms on SessionStart or Stop and can wait up to seven days between events.
 
 All four paths have been exercised with real harnesses and local model fixtures. Promptless launches and follow-up turns were verified in the original tmux pane. These adapters use structured harness input and preserve the operator's terminal input.
+
+### Verified versions
+
+The Codex, Vibe and Claude adapters depend on interfaces their harnesses do not promise to keep: Codex's experimental `app-server` and `--remote`, Vibe's launcher and app-server RPC, and Claude's hook and session flags. A host therefore enables one of these adapters only for a harness version that passed the **delivery check**. On any other version, a managed session still launches, but without follow-up delivery. Pi's adapter is an extension on a documented API and is not gated.
+
+A version is verified when it is in the built-in list in `packages/host/src/delivery/versions.ts`, or when the check passed on this host. Results are recorded per adapter and exact version in `delivery-checks.json` beside `host.json`. The file is machine-local and never synced. A failed check on this host overrides the built-in list.
+
+The check runs the installed harness through the real adapter, in a throwaway directory and a private tmux server, against a local fixture. The fixture plays both Switchboard's delivery and MCP endpoints and the harness's model API: Responses for Codex, Messages for Claude, chat completions for Vibe. It hands out one delivery. The check passes only when the model receives the delivered text **and** the adapter acknowledges the matching receipt as `delivered`. It never touches the operator's sessions or harness configuration, and needs no credentials or network. Each run takes a few seconds.
+
+| Adapter | Built-in | Passed the check on the development host (2026-12-15) |
+| --- | --- | --- |
+| `codex-v1` | 0.174.0 | 0.177.4 |
+| `claude-v1` | 2.1.340 | 2.1.347 |
+| `vibe-v1` | 3.2.1 | 3.2.3 |
+
+Ways to see and act on the status:
+
+- **`GET /health`** (no auth): each gated agent carries `delivery: { adapter, version, status, verifiedVersions, lastCheck? }`, where `status` is `verified`, `unverified` or `failed`. `deliveryAdapter` is present only when delivery is on.
+- **Daemon log**: at startup, every ten minutes, and after each check, the daemon logs a line when an agent's status changes, for example: `[delivery] codex: 0.177.4 is unverified for codex-v1 (verified: 0.174.0); follow-up delivery is off. Check: POST /delivery-checks/codex`.
+- **Web client**: a banner lists agents whose delivery is off, with a button that runs the check.
+- **`POST /delivery-checks/{agent}`** (host token): starts a check and returns `202` with a run ID. Only one check runs at a time, and a second request returns `409`. **`GET /delivery-checks`** lists recent runs, and the result also appears in `/health`.
+- **CLI**: `npm run check:delivery -w @switchboard/host` lists the status. Pass agent names, or `--unverified`, to run checks and record them. The exit status is non-zero if any check fails.
+
+#### Monitoring harness updates (log-monitor)
+
+A harness update is noticed within ten minutes (the daemon re-reads `--version` when the executable changes) and produces one `[delivery] … follow-up delivery is off` line. A monitor can respond in one of two ways:
+
+1. **Run the check.** Call `POST /delivery-checks/{agent}` with the host token, then read `GET /delivery-checks` or `/health`. A pass re-enables delivery for that exact version with no restart.
+2. **Hand a failure to an agent.** When the check fails, submit a task through the [task API](GENERIC-TASK-INTAKE.md) asking an agent to investigate. Include the agent name, the version, the failed run's `detail`, and the final screen, which the daemon logs after `[delivery] final screen:`. The usual fix is an adapter change for the new protocol, followed by a new check.
+
+The daemon logs to stdout, which systemd sends to the journal. Log-monitor currently tails files, so it needs either a journal source or the service's output appended to a file (for example `StandardOutput=append:` in the unit).
 
 ## Restoring a user title after an in-terminal resume
 
