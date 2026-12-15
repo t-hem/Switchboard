@@ -41,11 +41,13 @@ A version is verified when it is in the built-in list in `packages/host/src/deli
 
 The check runs the installed harness through the real adapter, in a throwaway directory and a private tmux server, against a local fixture. The fixture plays both Switchboard's delivery and MCP endpoints and the harness's model API: Responses for Codex, Messages for Claude, chat completions for Vibe. It hands out one delivery. The check passes only when the model receives the delivered text **and** the adapter acknowledges the matching receipt as `delivered`. It never touches the operator's sessions or harness configuration, and needs no credentials or network. Each run takes a few seconds.
 
-| Adapter | Built-in | Passed the check on the development host (2026-12-15) |
-| --- | --- | --- |
-| `codex-v1` | 0.174.0 | 0.177.4 |
-| `claude-v1` | 2.1.340 | 2.1.347 |
-| `vibe-v1` | 3.2.1 | 3.2.3 |
+| Adapter | Built-in verified versions |
+| --- | --- |
+| `codex-v1` | 0.174.0 (manual rehearsal), 0.177.4 (delivery check, 2026-12-15) |
+| `claude-v1` | 2.1.340 (manual rehearsal), 2.1.347 (delivery check, 2026-12-15) |
+| `vibe-v1` | 3.2.1 (manual rehearsal), 3.2.3 (delivery check, 2026-12-15) |
+
+Add a version here once it has passed the check on one host. Other hosts then enable delivery without running the check. If a built-in version misbehaves on a host anyway, a failed local check overrides the list for that host.
 
 Ways to see and act on the status:
 

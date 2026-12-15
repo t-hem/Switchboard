@@ -18,9 +18,9 @@ import type { PromptHarness } from "../tasks/prompt.js";
 export type GatedAdapter = "codex-v1" | "claude-v1" | "vibe-v1";
 
 export const BUILT_IN_VERIFIED: Record<GatedAdapter, readonly string[]> = {
-  "codex-v1": ["0.174.0"],
-  "claude-v1": ["2.1.340"],
-  "vibe-v1": ["3.2.1"],
+  "codex-v1": ["0.174.0", "0.177.4"],
+  "claude-v1": ["2.1.340", "2.1.347"],
+  "vibe-v1": ["3.2.1", "3.2.3"],
 };
 
 export function gatedAdapter(harness: PromptHarness | undefined): GatedAdapter | undefined {
