@@ -35,17 +35,31 @@ All four paths have been exercised with real harnesses and local model fixtures.
 
 ## Restoring a user title after an in-terminal resume
 
-Switchboard currently persists a user title on the PTY record. Reattaching to that PTY preserves the title. Resuming its conversation in a newly opened terminal requires a second identity: the harness's conversation ID. No title binding to that ID ships yet.
+A user title is stored on the PTY record, so reattaching to that PTY preserves it. Resuming its conversation elsewhere needs a second identity: the harness's own conversation ID. The host keeps a durable map in `conversation-titles.json` beside `host.json`. The map is keyed by harness, profile and native conversation ID. Like the rest of the host directory, it is machine-local and never synced.
 
-| Installed harness inspected | Signal available to a future title observer |
-| --- | --- |
-| Claude Code 2.1.347 | The SessionStart hook receives `session_id` and source `resume` for an interactive `/resume`. The separately registered `claude-2` launcher reports the same Claude version. Account or configuration profiles should namespace saved IDs. [Claude hook reference](https://code.claude.com/docs/en/hooks) |
-| Codex 0.174.0 | The TUI supports `/resume`. SessionStart includes `session_id` and a resume source. The managed app-server relay also sees `thread/resume`; a successful response identifies the selected thread. Manual launches need their own observer. [Interactive commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli) and [hook reference](https://developers.openai.com/codex/hooks) |
-| Pi 1.10.0 | The installed extension reference documents `session_start` with reason `resume` after a successful switch. Read `ctx.sessionManager.getSessionId()` from the new context. The pre-switch event precedes a potentially cancelled operation. |
-| Vibe 3.2.3 | The installed Vibe hook reference documents `session_start` with source `resume` and payload field `session_id`. Its app-server also exposes a structured session resume. A pre-opened new session can defer its startup hook until first input. |
-| Gemini CLI | The installed hook reference lists a SessionStart resume source and a common `session_id` field. |
-| Antigravity and Muse | The installed CLIs accept an explicit conversation ID or session reference at launch. A reliable post-switch identity event inside their interactive TUIs remains unverified. |
+### Claude Code (shipped)
 
-For implementation, keep a durable user-title map on the host keyed by harness, profile and native conversation ID. Attach a title observer to manual and task-created terminals. On a confirmed switch, look up the new ID and discard the previous conversation's displayed override. A fresh or unnamed conversation uses the normal external/harness fallback. Treat forked IDs separately and leave the binding alone when a picker is cancelled. Keep title tracking independent of the task delivery token, which belongs to the original attempt. An existing PTY with a user title needs a confirmed native ID before its title can be carried into another PTY. A shared working directory or similar title is insufficient evidence.
+Every Claude launch carries a SessionStart hook, `adapters/claude-title.mjs`, passed through `--settings`. This covers `claude` and `claude-<name>` launchers, in manual and task-created terminals. Task launches add the hook to the settings file they already write. The hook records `session_id`, `source` and `CLAUDE_CONFIG_DIR` (the profile) in a private per-PTY file under `conversations/`. It prints nothing, because SessionStart stdout enters the conversation context.
 
-This is a feasibility review of the installed interfaces and documentation. A two-PTY close-and-resume rehearsal per harness remains the acceptance test for implementation.
+The daemon reads that file when sessions are listed or read:
+
+- **Same conversation** (`compact`, or a repeated report): nothing changes.
+- **New conversation ID** (`resume`, `clear`, or `startup` in a new PTY): the PTY's user title becomes the title saved for that conversation. When none is saved, the title is removed, and the launch label or harness title shows through.
+- **First report for a PTY that already has a user title**: the title is adopted for that conversation rather than discarded.
+- **Rename or clear in Switchboard**: updates the map entry for the PTY's current conversation, as well as the PTY.
+
+A conversation that is cleared before its first message cannot be resumed. Profiles keep IDs from separate accounts apart. Two PTYs showing one conversation share one entry. PTYs started before this change have no hook: their titles were backfilled into the map from Claude's `sessions/<pid>.json` records (with process start time verified). A rename made in such a PTY does not update the map until the conversation is resumed in a new PTY.
+
+### Other harnesses (not yet bound)
+
+| Harness | Signal | What binding it needs |
+| --- | --- | --- |
+| Pi 1.10.0 | `session_start` with reason `resume` (and `new`) after a successful switch. Read `ctx.sessionManager.getSessionId()` from the new context. The pre-switch event precedes a potentially cancelled operation. | `--extension` is additive, so a small extension can report the same file. Lowest risk next. |
+| Codex 0.174.0 | SessionStart includes `session_id` and a resume source. The managed app-server relay also sees `thread/resume`. | `config.toml` holds a `trusted_hash` per hook, so an injected hook may need approval before it runs. Confirm this before shipping. The relay covers only `codex-v1` task launches. |
+| Vibe 3.2.3 | `session_start` with source `resume` and `session_id`. A pre-opened new session can defer its startup hook until first input. | Task launches replace `VIBE_HOME` with a private copy. Doing this for every manual terminal is invasive and needs a separate design. |
+| Gemini CLI | The installed hook reference lists a SessionStart resume source and a common `session_id` field. | Unverified against a live run. |
+| Antigravity and Muse | The CLIs accept an explicit conversation ID at launch. | No post-switch identity event has been found in their interactive TUIs. |
+
+For every harness, re-key on every identity event, not only on resume: `/clear` and `/new` also change the conversation. Treat forked IDs as new conversations. Leave the binding alone when a picker is cancelled. Keep title tracking independent of the task delivery token, which belongs to the original attempt. A shared working directory or similar title is not evidence of the same conversation.
+
+Acceptance for each harness: name a conversation, close the PTY and resume it in a new one. Also name, `/clear` (the title falls back), then `/resume` (the title returns). Also cancel a resume picker (nothing changes).

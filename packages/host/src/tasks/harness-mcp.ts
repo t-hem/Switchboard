@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { adapterFile } from "./adapters.js";
+import { claudeTitleHook } from "../titles.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,6 +50,7 @@ export function configureMcp(
       );
     flags.push("--extension", fileURLToPath(new URL("./pi-extension.js", import.meta.url)));
   } else if (harness === "claude") {
+    const title = env.SWITCHBOARD_TITLE_FILE ? [{ hooks:[claudeTitleHook()] }] : [];
     if (binding.delivery === "claude-v1") {
       const id = randomUUID();
       env.SWITCHBOARD_CLAUDE_ID = id;
@@ -58,10 +60,12 @@ export function configureMcp(
       const wake = { hooks:[{ ...command, asyncRewake:true, timeout:604800 }] };
       flags.push("--session-id", id, "--settings", write("delivery.json", JSON.stringify({
         hooks:{
-          SessionStart:[wake], Stop:[wake],
+          SessionStart:[wake, ...title], Stop:[wake],
           PostToolUse:[{matcher:"mcp__switchboard__receive_followup",hooks:[command]}]
         }
       })), "--allowedTools", "mcp__switchboard__receive_followup");
+    } else if (title.length) {
+      flags.push("--settings", write("title.json", JSON.stringify({ hooks:{ SessionStart:title } })));
     }
     const mcpServers = Object.fromEntries(
       binding.servers.map((s) => [

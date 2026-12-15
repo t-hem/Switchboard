@@ -11,6 +11,7 @@ import { configDir } from "./config.js";
 import { SCAN_BYTES, extractDisplay } from "./display.js";
 import type { DisplayFields } from "./display.js";
 import { RingBuffer } from "./ringbuffer.js";
+import { ConversationTitles, claudeTitleHook, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
 
 const DEFAULT_COLS = 80;
@@ -63,6 +64,8 @@ type SessionRuntime = {
   exitWaiters: Set<() => void>;
   /** Last scrollback scan, reused until new output or a new terminal title makes it stale. */
   display: { at: number; title: string | undefined; fields: DisplayFields } | null;
+  /** Inode and mtime of the observer file last applied, so an unchanged file is one stat. */
+  observed: string;
 };
 
 function validateCwd(cwd: string): string {
@@ -88,6 +91,8 @@ function clampDimension(value: number | undefined, fallback: number): number {
 export class SessionManager {
   readonly #sessions = new Map<string, SessionRuntime>();
   #shuttingDown = false;
+  readonly #dir = configDir();
+  readonly #titles = new ConversationTitles(path.join(this.#dir, "conversation-titles.json"));
 
   constructor(
     private readonly hostConfig: HostConfig,
@@ -103,17 +108,55 @@ export class SessionManager {
     for (const { session, handle } of this.backend.recover?.() ?? []) {
       if (!this.#sessions.has(session.id)) this.#register(session, handle);
     }
-    return [...this.#sessions.values()].map((r) => this.#decorate(r));
+    return [...this.#sessions.values()].map((r) => this.#decorate(this.#observe(r)));
   }
 
   get(id: string): Session | null {
     const runtime = this.#sessions.get(id);
-    return runtime ? this.#decorate(runtime) : null;
+    return runtime ? this.#decorate(this.#observe(runtime)) : null;
+  }
+
+  /**
+   * Apply the conversation the harness last reported for this PTY.
+   *
+   * A changed conversation ID (resume, clear, new) replaces the displayed user title with
+   * the one saved for the new conversation, or drops it so the launch and harness
+   * titles show through. The first observation instead adopts an existing PTY title for
+   * that conversation, so naming a terminal before its hook reports is not lost.
+   */
+  #observe(runtime: SessionRuntime): SessionRuntime {
+    const { session } = runtime;
+    if (session.status !== "running") return runtime;
+    const file = observerFile(this.#dir, session.id);
+    let stamp: string;
+    // The hook replaces the file by rename, so a new report is always a new inode.
+    try { const st = fs.statSync(file); stamp = `${st.ino}:${st.mtimeMs}`; } catch { return runtime; }
+    if (stamp === runtime.observed) return runtime;
+    runtime.observed = stamp;
+    const seen = readObservation(file);
+    if (!seen) return runtime;
+    const next = { harness: seen.harness, profile: seen.profile, id: seen.id };
+    const previous = session.conversation;
+    if (previous && conversationKey(previous) === conversationKey(next)) return runtime;
+    try {
+      const saved = this.#titles.get(next);
+      if (!previous && session.customTitle && saved === undefined) this.#titles.set(next, session.customTitle);
+      else if (saved !== undefined) session.customTitle = saved;
+      else delete session.customTitle;
+      session.conversation = next;
+      this.backend.save?.(session);
+      console.log(`[session ${session.id}] conversation ${seen.source || "changed"}: ${next.id}${session.customTitle ? ` (title "${session.customTitle}")` : ""}`);
+    } catch (err) {
+      console.log(`[session ${session.id}] conversation title update failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return runtime;
   }
 
   setCustomTitle(id: string, title: string | null): void {
     const runtime = this.#sessions.get(id);
     if (!runtime) throw new SessionError("Unknown session", 404);
+    // Bind the title to whichever conversation is on screen now, not the one before.
+    this.#observe(runtime);
     const { session } = runtime;
     const previous = session.customTitle;
     if (title) session.customTitle = title;
@@ -124,6 +167,10 @@ export class SessionManager {
       if (previous === undefined) delete session.customTitle;
       else session.customTitle = previous;
       throw err;
+    }
+    if (session.conversation) {
+      try { this.#titles.set(session.conversation, title); }
+      catch (err) { console.log(`[session ${id}] conversation title not saved: ${err instanceof Error ? err.message : String(err)}`); }
     }
   }
 
@@ -222,11 +269,28 @@ export class SessionManager {
       idempotencyKey,
     };
 
+    const args = [...resolvedAgent.args, ...(opts.extraArgs ?? [])];
+    const env = { ...(this.registry.env as Record<string, string>) };
+    if (titleHarness(executable)) {
+      // Cosmetic: a title observer that cannot be prepared must not block the launch.
+      try {
+        const file = prepareObserver(this.#dir, id);
+        env.SWITCHBOARD_TITLE_FILE = file;
+        // Task launches carry their own validated flags; configureMcp adds the hook there.
+        if (!opts.taskMcp) {
+          const settings = file.replace(/\.json$/, ".settings.json");
+          fs.writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [claudeTitleHook()] }] } }), { mode: 0o600 });
+          args.push("--settings", settings);
+        }
+      } catch (err) {
+        console.log(`[session ${id}] title observer unavailable: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
     let child: SessionHandle;
     try {
       child = this.backend.create({
-        session, executable, initialPrompt: opts.initialPrompt, taskMcp:opts.taskMcp, args: [...resolvedAgent.args, ...(opts.extraArgs ?? [])],
-        env: this.registry.env as Record<string, string>,
+        session, executable, initialPrompt: opts.initialPrompt, taskMcp:opts.taskMcp, args, env,
       });
     } catch (err) {
       // A failed create can leave a durable interrupted intent. Surface it immediately.
@@ -251,6 +315,7 @@ export class SessionManager {
       subscribers: new Set(),
       exitWaiters: new Set(),
       display: null,
+      observed: "",
     };
     this.#sessions.set(id, runtime);
     if (session.status === "exited") this.recordExit?.(session);
@@ -277,6 +342,9 @@ export class SessionManager {
       // process that refuses to die stays on record and is reported as an orphan.
       if (!this.backend.persistent) this.ledger.remove(id);
       this.backend.save?.(session);
+      // The conversation's title stays in the map; only this PTY's report files go.
+      for (const f of [observerFile(this.#dir, id), observerFile(this.#dir, id).replace(/\.json$/, ".settings.json")])
+        fs.rmSync(f, { force: true });
       this.recordExit?.(session);
       for (const sub of runtime.subscribers) {
         try {
