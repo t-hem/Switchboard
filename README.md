@@ -3,7 +3,7 @@
 A personal control plane for terminal coding agents running across several machines.
 
 Each machine runs a **host daemon** (`packages/host`) that spawns and owns agent CLI
-processes (Claude Code, Codex, pi, Gemini CLI, …) in real PTYs. A single static
+processes (Claude Code, Codex, Vibe, Pi, Gemini CLI, …) in real PTYs. A single static
 **web client** (`packages/web`) talks to every daemon at once, shows one merged list of
 live sessions across all machines, and lets you attach to any of them from any device
 on the tailnet.
@@ -13,9 +13,22 @@ transport and dispatch only.
 
 The **Hosts** tab lists sessions by machine. **Applications** groups managed sessions by the source supplied by the caller. **Tasks** shows task history, results and linked PTYs. Use **Settings → Task launch checks** to inspect incoming requests and JEV decisions.
 
-Use the pencil beside a session in Hosts or Applications to rename it across devices. The terminal shows your edit first, then an explicit API label, then the automatic title. Clear the edit to restore the fallback. Tmux sessions retain the edit across daemon restarts. In Claude Code and Pi sessions the edit also follows the conversation: `/clear` (Pi: `/new`) falls back to the automatic title, and resuming that conversation in any terminal restores the edit (see [FOLLOW-UP-DELIVERY.md](FOLLOW-UP-DELIVERY.md#restoring-a-user-title-after-an-in-terminal-resume)).
-
 External applications submit a harness, model and optional prompt and MCP servers to a managed Linux worker. A successful create returns the task and PTY identifiers. Applications own work selection and retry scheduling. See the [task API](GENERIC-TASK-INTAKE.md) and [follow-up support by harness](FOLLOW-UP-DELIVERY.md).
+
+## Session titles
+
+Use the pencil beside a session in **Hosts** or **Applications** to name it across devices. Switchboard displays your name first, then the caller's explicit API label, then the title detected from the harness. If all three are empty, it shows the generated session label. Clearing your edit in Switchboard removes the saved name for the current conversation. Running a harness's clear command keeps the old name available for resume.
+
+| Harness | Start another conversation | Restore a name |
+| --- | --- | --- |
+| Claude Code | `/clear` | Select the named conversation in `/resume`. The SessionStart hook requires workspace trust. |
+| Pi | `/new` | Select the named session in `/resume`. A fork gets its own ID. |
+| Codex | `/clear` | Select the original thread in `/resume`. The name returns before another message. A fork gets its own ID. |
+| Vibe | `/clear` or `/new` | Select the original conversation in `/resume`. Browsing the picker keeps the current title. On 3.2.3, `/fork` creates a child for another terminal and leaves the parent's title in place. |
+
+Titles follow the harness conversation across PTYs on the **same host and profile**. The host stores them in `conversation-titles.json` beside `host.json`. For a terminal launched before its observer was installed, resume the conversation in a newly launched terminal and name it there once.
+
+Codex and Vibe tracking requires a supported launch of the standard executable on a Linux tmux host with a verified adapter. Each observed terminal uses a dedicated app-server. Codex features that need its shared server, such as `codex queue`, may be unavailable there. Manual Vibe terminals use the normal Vibe home, while managed Vibe tasks use a private session store. Check the installed version and adapter status in the [harness support guide](FOLLOW-UP-DELIVERY.md#verified-versions).
 
 ## Requirements
 
@@ -71,7 +84,7 @@ The table below describes host administration calls using the host bearer token.
 | `GET` | `/orphans` | Processes that outlived a previous daemon run (see below). |
 | `POST` | `/orphans/kill` | `{ ids?, force? }` → kills orphans after re-verifying each one's identity. |
 
-Both session reads include `titles` with three nullable strings. `user` is the operator override, `external` the explicit launch label, and `harness` the detected terminal or harness title. The client uses that priority, falling back to `label` if all three are null. Older records infer an external label by comparing the stored label to the generated default. The existing top-level fields remain available.
+Both session reads include `titles` with three nullable strings. `user` is the operator override, `external` the explicit launch label, and `harness` the detected terminal or harness title. The client uses that priority, falling back to `label` if all three are null. Older records infer an external label by comparing the stored label to the generated default. Once the host observes the harness conversation, the response also includes `conversation: { harness, profile, id }`. Its `id` identifies the native conversation. Use the top-level session `id` in Switchboard API paths.
 
 ### WebSocket
 
@@ -109,6 +122,8 @@ add an agent once, sync, and the machines missing the binary show it greyed out 
 its `install` string as a copyable command. The gap between "configured" and
 "installed" cannot be closed remotely, so it is made visible and one paste wide
 instead. Installing the CLI flips it to available without a daemon restart.
+
+For hand edits to `agents.json`, update `updatedAt` and restart the daemon to reload the file. Saving through Settings updates the timestamp and reloads the registry immediately.
 
 ## One client at a time
 

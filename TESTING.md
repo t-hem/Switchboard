@@ -45,9 +45,14 @@ Re-runnable at any time; see [Re-running the suites](#re-running-the-suites).
 | `/config/agents` contract, drift → diff → sync, install hints, availability flip | `packages/web/acceptance/agent-sync.mjs` |
 | Takeover, 403 for a non-claimant, lockout banner, take-back | `packages/web/acceptance/claim.mjs` |
 | PWA assets, service worker, phone layout, quick-key byte sequences, Ctrl-C, jump-to-latest, the drag scrollbar | `packages/web/acceptance/mobile.mjs` |
+| Conversation identity, title fallback and restoration across PTYs | `packages/host/test/conversation-titles.test.ts` via `npm test` |
 | Application task launch and worker restart | `packages/host/acceptance/task-launch.mjs` |
 
 ---
+
+## Session title smoke test after a harness upgrade
+
+Open a new Switchboard PTY with a resumable conversation and give it a name using the pencil. Start a fresh conversation using the command for that harness. On the next session-list refresh, expect the API label or automatic fallback. Open the resume picker, cancel it, then reopen it and select the named conversation. Check that its name returns before sending another message. Close the PTY and repeat the resume in a new PTY on the same host and profile. For Vibe 3.2.3, a detached fork leaves the current PTY's title in place. [Commands and launch requirements](README.md#session-titles)
 
 ## 1. Windows daemon — highest risk
 

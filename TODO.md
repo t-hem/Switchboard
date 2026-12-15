@@ -1,7 +1,5 @@
 # TODO
 
-Current execution-service work is tracked in [generic task intake](GENERIC-TASK-INTAKE.md).
-
 ## Low-priority display defects
 
 - **Desktop resize/zoom reformatting delay (2026-09-16):** Desktop formatting
@@ -20,7 +18,6 @@ Current execution-service work is tracked in [generic task intake](GENERIC-TASK-
 ## Terminal session list
 
 - Show the current model in a session row where the harness exposes it reliably. A session can change models after launch.
-- [x] Session naming is complete. Use the pencil on a session row to override its API label or automatic title. Clearing the override restores the previous title.
 
 ## Low priority — hand-edited `agents.json` is not picked up
 
@@ -32,6 +29,3 @@ it by hand does nothing visible until a daemon restart or a save through Setting
 - Fix: watch the file (debounced), validate with `parseAgentsPayload`, reload in place
   on success, log and keep the previous map on failure. A bad hand-edit must never take
   the daemon's agent list down.
-- Related hazard worth a note in the README either way: a hand-edit that does not bump
-  `updatedAt` looks *older* than other hosts' copies, so the next client sync can push
-  another machine's version over it. Drift detection compares only that timestamp.

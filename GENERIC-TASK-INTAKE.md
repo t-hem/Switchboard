@@ -80,7 +80,3 @@ For optional source-specific routing, declare the source under `taskApplications
 - `request_task` and `request_escalation` submit related work through the same launch checks. Their arguments include instructions, context and a stable key. Escalation also requires a configured profile.
 - `integrations.context` accepts a URL and bearer token under the configured source. It enables `get_task_context`, which posts the task ID, attempt ID and agent query to the application's endpoint.
 - `integrations.callback` accepts a URL and a signing secret of at least 24 characters. Verify `x-switchboard-signature` as `sha256=` plus the hexadecimal HMAC-SHA256 of the raw body. Deduplicate by `eventId`, return a 2xx acknowledgement, and read the task for current status and findings. Delivery can repeat or arrive out of order.
-
-## Integration cleanup
-
-- [x] Removed the outbound Agent Discord registration/disconnect sender and the Discord-specific `notify_owner` MCP tool. Older configuration entries `agentDiscordPresence` and `integrations.ownerWebhook` can be removed. Existing local exit records still support worker reconciliation.
