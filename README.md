@@ -71,6 +71,8 @@ The table below describes host administration calls using the host bearer token.
 | `GET` | `/orphans` | Processes that outlived a previous daemon run (see below). |
 | `POST` | `/orphans/kill` | `{ ids?, force? }` → kills orphans after re-verifying each one's identity. |
 
+Both session reads include `titles` with three nullable strings. `user` is the operator override, `external` the explicit launch label, and `harness` the detected terminal or harness title. The client uses that priority, falling back to `label` if all three are null. Older records infer an external label by comparing the stored label to the generated default. The existing top-level fields remain available.
+
 ### WebSocket
 
 `GET /sessions/:id/stream?token=<token>` — the token travels in the query string

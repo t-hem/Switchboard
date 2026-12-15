@@ -12,6 +12,8 @@ export type Session = {
   label: string;
   hasLaunchLabel?: boolean;
   customTitle?: string;
+  /** Present on session list and detail responses from hosts with title-source support. */
+  titles?: { user: string | null; harness: string | null; external: string | null };
   status: SessionStatus;
   exitCode: number | null;
   pid: number;

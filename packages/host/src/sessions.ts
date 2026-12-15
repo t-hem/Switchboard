@@ -136,8 +136,10 @@ export class SessionManager {
    * Failure is silence by design (spec §2): a row renders with whatever it already had.
    */
   #decorate(runtime: SessionRuntime): Session {
-    const patterns = this.registry.config.agents[runtime.session.agent]?.display;
+    const session = runtime.session;
+    let fields: DisplayFields = {};
     try {
+      const patterns = this.registry.config.agents[session.agent]?.display;
       const terminalTitle = this.backend.displayTitle?.(runtime.session.id);
       let cached = runtime.display;
       if (cached === null || cached.at !== runtime.session.lastOutputAt || cached.title !== terminalTitle) {
@@ -149,12 +151,13 @@ export class SessionManager {
         };
         runtime.display = cached;
       }
-      const { model, title } = cached.fields;
-      if (model === undefined && title === undefined) return runtime.session;
-      return { ...runtime.session, ...(model !== undefined && { model }), ...(title !== undefined && { title }) };
-    } catch {
-      return runtime.session;
-    }
+      fields = cached.fields;
+    } catch { /* A missing display sample leaves the launch and user titles available. */ }
+    const generated = session.managed ? `${session.managed.source} · ${session.managed.taskId}` : `${path.basename(session.cwd)} · ${session.agent}`;
+    const explicit = session.hasLaunchLabel ?? (session.label !== generated);
+    return { ...session, ...fields, titles: {
+      user: session.customTitle ?? null, harness: fields.title ?? null, external: explicit ? session.label : null,
+    } };
   }
 
   /**

@@ -125,6 +125,8 @@ try {
   const recovered = await api(targetPort,"/sessions/"+session,admin);
   assert.equal(recovered.pid,original.pid);
   assert.equal(recovered.customTitle,"Pinned by operator");
+  assert.deepEqual(recovered.titles,{user:"Pinned by operator",harness:recovered.title ?? null,external:null});
+  assert.deepEqual((await api(targetPort,"/sessions",admin)).find(s=>s.id===session).titles,recovered.titles);
   await api(targetPort,titleRoute,admin,{title:null},"PUT");
   assert.equal((await api(targetPort,"/sessions/"+session,admin)).customTitle,undefined);
   const stream = new WebSocket(`ws://127.0.0.1:${targetPort}/sessions/${session}/stream?token=${admin}&clientId=t4-fixture`);
@@ -151,6 +153,7 @@ try {
   const stageId=stage.attempts[0].session_id;
   const child=await api(targetPort,"/sessions/"+stageId,admin);
   assert.equal(child.cwd,dir);assert.equal(child.label,external.label);assert.equal(child.hasLaunchLabel,true);
+  assert.equal(child.titles.external,external.label);
   await until(()=>fs.readFileSync(path.join(dir,"argv-pi.jsonl"),"utf8").includes(external.prompt),"stage prompt receipt");
   const args=JSON.parse(fs.readFileSync(path.join(dir,"argv-pi.jsonl"),"utf8").trimEnd().split("\n").at(-1));
   assert.equal(args[args.indexOf("--model")+1],external.model);assert.equal(args.at(-1),external.prompt);
