@@ -13,7 +13,9 @@ class NoRedirect(HTTPRedirectHandler):
 class Deliveries:
     def __init__(self):
         self.origin = os.environ["SWITCHBOARD_DELIVERY_ORIGIN"]
-        self.token = os.environ["SWITCHBOARD_MCP_TOKEN"]
+        # Managed tasks use the attempt's MCP token; operator PTYs a session token (--session).
+        self.path = os.environ.get("SWITCHBOARD_DELIVERY_PATH", "/task-delivery/")
+        self.token = os.environ.get("SWITCHBOARD_DELIVERY_TOKEN") or os.environ["SWITCHBOARD_MCP_TOKEN"]
         self.http = build_opener(ProxyHandler({}), NoRedirect())
         self.lock = threading.Lock()
         self.pending = None
@@ -21,7 +23,7 @@ class Deliveries:
         self.retired = False
 
     def post(self, operation, body):
-        request = Request(self.origin + "/task-delivery/" + operation,
+        request = Request(self.origin + self.path + operation,
                           data=json.dumps(body).encode(), headers={
                               "Content-Type": "application/json",
                               "Authorization": "Bearer " + self.token})

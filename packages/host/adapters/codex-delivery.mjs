@@ -1,5 +1,8 @@
 // One local TUI connection owns one app-server. Observe the actual conversation
 // selected by that client, including a thread start with an empty prompt.
+// Modes: a managed task (default) delivers to the thread it started and retires when
+// the TUI selects another; --session (an operator PTY) delivers to whichever thread is
+// on screen; --observe-only only reports titles.
 import { spawn } from "node:child_process";
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -8,7 +11,10 @@ import { createInterface } from "node:readline";
 import { WebSocketServer } from "ws";
 
 const observeOnly = process.argv[2] === "--observe-only";
-const [binary, ...args] = process.argv.slice(observeOnly ? 3 : 2);
+const sessionMode = process.argv[2] === "--session";
+const [binary, ...args] = process.argv.slice(observeOnly || sessionMode ? 3 : 2);
+const deliveryPath = process.env.SWITCHBOARD_DELIVERY_PATH ?? "/task-delivery/";
+const deliveryToken = process.env.SWITCHBOARD_DELIVERY_TOKEN ?? process.env.SWITCHBOARD_MCP_TOKEN;
 const titleFile = process.env.SWITCHBOARD_TITLE_FILE;
 const profile = process.env.CODEX_HOME ?? "";
 const dir = mkdtempSync("/tmp/switchboard-codex-");
@@ -24,9 +30,9 @@ const listener = http.createServer();
 const ws = new WebSocketServer({server:listener, path:"/rpc", maxPayload:128*1024*1024});
 let server, tui, retiring = false;
 async function post(op, body) {
-  const res = await fetch(process.env.SWITCHBOARD_DELIVERY_ORIGIN+"/task-delivery/"+op, {
+  const res = await fetch(process.env.SWITCHBOARD_DELIVERY_ORIGIN+deliveryPath+op, {
     method:"POST", redirect:"error", signal:AbortSignal.timeout(4000),
-    headers:{"content-type":"application/json", authorization:"Bearer "+process.env.SWITCHBOARD_MCP_TOKEN},
+    headers:{"content-type":"application/json", authorization:"Bearer "+deliveryToken},
     body:JSON.stringify(body)
   });
   if (!res.ok) throw Error(String(res.status));
@@ -43,8 +49,9 @@ ws.on("connection", client => {
   client.on("message", data => {
     const frame = JSON.parse(data);
     if (["thread/start","thread/resume","thread/fork"].includes(frame.method) && !frame.params?.ephemeral) {
-      if (titleFile) selections.set(frame.id, frame.method);
-      if (startId !== undefined || thread || frame.method !== "thread/start") retiring = true;
+      if (titleFile || sessionMode) selections.set(frame.id, frame.method);
+      if (sessionMode) { /* follow the selection when its response arrives */ }
+      else if (startId !== undefined || thread || frame.method !== "thread/start") retiring = true;
       else startId = frame.id;
     }
     if (frame.method === "turn/start") busy = true;
@@ -56,7 +63,11 @@ ws.on("connection", client => {
       const method = selections.get(frame.id);
       selections.delete(frame.id);
       const id = frame.result?.thread?.id;
-      if (typeof id === "string" && id && id !== selectedThread) {
+      if (sessionMode && typeof id === "string" && id && id !== thread) {
+        thread = id;
+        busy = false;
+      }
+      if (titleFile && typeof id === "string" && id && id !== selectedThread) {
         const source = method === "thread/start" ? (selectedThread ? "new" : "startup") : method.slice("thread/".length);
         const tmp = titleFile + "." + process.pid + ".tmp";
         try {

@@ -34,7 +34,7 @@ def report_title(session_id, source):
         pass  # Cosmetic: keep forwarding the TUI response.
 
 
-def relay(server_args, observe_only):
+def relay(server_args, observe_only, session_mode=False):
     server = subprocess.Popen(server_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     deliveries = None if observe_only else Deliveries()
     write_lock = threading.Lock()
@@ -54,8 +54,8 @@ def relay(server_args, observe_only):
             method = message.get("method")
             params = message.get("params") or {}
             if method in SELECTIONS and params.get("attach") is not False and params.get("kind") != "ephemeral":
-                if session and deliveries:
-                    deliveries.retired = True
+                if session and deliveries and not session_mode:
+                    deliveries.retired = True  # a managed task delivers to its own conversation only
                 opening[message["id"]] = SELECTIONS[method]
             write(line)
         server.stdin.close()
@@ -85,8 +85,8 @@ def relay(server_args, observe_only):
             if isinstance(target, str) and target and target != selected:
                 report_title(target, "new" if source == "startup" and selected else source)
                 selected = target
-            if target and not session:
-                session = target
+            if target and (not session or session_mode):
+                session = target  # an operator PTY delivers to the conversation on screen
         params = message.get("params", {})
         if deliveries and message.get("method") == "history/entryAdded" and params.get("sessionId") == session:
             entry = params.get("entry", {})
@@ -100,11 +100,12 @@ def relay(server_args, observe_only):
 if __name__ == "__main__":
     args = sys.argv[1:]
     observe_only = args[:1] == ["--observe-only"]
-    if observe_only:
+    session_mode = args[:1] == ["--session"]
+    if observe_only or session_mode:
         args = args[1:]
     if args[:1] == ["--relay"]:
-        sys.exit(relay(args[1:], observe_only))
+        sys.exit(relay(args[1:], observe_only, session_mode))
     from vibe.cli.launcher import exec_rust_cli
     server = Path(sys.executable).with_name("vibe-app-server")
-    relay_args = ["--observe-only"] if observe_only else []
+    relay_args = ["--observe-only"] if observe_only else ["--session"] if session_mode else []
     exec_rust_cli(args, app_server_cmd=[sys.executable, "-I", str(Path(__file__).resolve()), *relay_args, "--relay", str(server)])

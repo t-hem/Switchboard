@@ -21,6 +21,8 @@ export type Session = {
   rows: number;
   createdAt: number;
   lastOutputAt: number;
+  /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
+  delivery?: "codex-v1" | "vibe-v1";
   backend?: "direct" | "tmux";
   recovery?: string;
   /** Best-effort, read from scrollback by the host's agents.json patterns. Often absent. */

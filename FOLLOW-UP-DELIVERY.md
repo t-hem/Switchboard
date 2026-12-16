@@ -20,6 +20,24 @@ A 202 response contains the delivery ID. Poll the same URL with `/{deliveryId}` 
 | `failed` | Delivery was refused. The receipt includes the reason. |
 | `uncertain` | A claim was issued and its acknowledgement is outstanding. Poll with the same ID to avoid creating a second turn. |
 
+## Operator terminals
+
+A Codex or Vibe terminal opened from the client or `POST /sessions` also accepts follow-up prompts when its harness version is verified (see below). Its session then reports `"delivery": "codex-v1"` or `"vibe-v1"`, and the delivery reaches whichever conversation the terminal shows, including after `/resume`.
+
+```http
+POST /sessions/{sessionId}/deliveries
+Authorization: Bearer <host token, or SWITCHBOARD_DELIVERY_TOKEN from inside that terminal>
+Content-Type: application/json
+
+{"content":"Check the revised count.","idempotencyKey":"revision-2","mode":"immediate"}
+```
+
+The response is a `202` receipt in the same shape as a task delivery. Poll `GET /sessions/{sessionId}/deliveries/{deliveryId}`. `mode` is optional and only orders the queue; nothing interrupts a turn.
+
+Processes in the terminal find `SWITCHBOARD_SESSION_ID`, `SWITCHBOARD_DELIVERY_ORIGIN` (this daemon on loopback) and `SWITCHBOARD_DELIVERY_TOKEN` in their environment. The token is valid for that terminal alone, so a harness plugin running there, such as Relay's, can queue prompts for its own conversation without the host token and without any per-machine setup. It is derived from the host token, so it survives a daemon restart and stops working if the host token changes. Queued deliveries are kept in memory: a daemon restart or the terminal's exit fails them, and the caller sees that in the receipt.
+
+Claude Code and Pi terminals are not covered: their harnesses can be woken from inside by a plugin (an `asyncRewake` hook, a Pi extension), so they need no Switchboard route.
+
 ## Harness support
 
 | Harness | How a follow-up reaches the agent | Receipt evidence |

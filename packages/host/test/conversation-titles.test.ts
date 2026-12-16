@@ -181,7 +181,14 @@ test("verified tmux Codex launches bind names to the selected thread across PTYs
   const { sessions, created } = setup(binary, "tmux");
   const create = () => sessions.create({ agent: "codex", cwd: process.cwd() });
   const first = create();
-  assert.deepEqual(created[0]!.args, [adapterFile("codex-delivery.mjs"), "--observe-only", binary]);
+  assert.deepEqual(created[0]!.args, [adapterFile("codex-delivery.mjs"), "--session", binary]);
+  // An operator PTY accepts follow-up prompts with a token for itself alone.
+  const env = created[0]!.env;
+  assert.equal(first.delivery, "codex-v1");
+  assert.equal(env.SWITCHBOARD_SESSION_ID, first.id);
+  assert.equal(env.SWITCHBOARD_DELIVERY_PATH, `/sessions/${first.id}/delivery/`);
+  assert.ok(sessions.deliveries.matches(first.id, env.SWITCHBOARD_DELIVERY_TOKEN));
+  assert.ok(sessions.acceptsDelivery(first.id));
   function select(index: number, id: string, source: string) {
     const file = created[index]!.env.SWITCHBOARD_TITLE_FILE!;
     fs.writeFileSync(file + ".tmp", JSON.stringify({ harness: "codex", profile: "", id, source }));
@@ -210,7 +217,8 @@ test("Vibe selects titles from successful attached sessions and preserves its pr
   const { sessions, created } = setup(binary, "tmux");
   const create = () => sessions.create({ agent: "vibe", cwd: dir });
   const first = create();
-  assert.deepEqual(created[0]!.args, ["-I", adapterFile("vibe_delivery.py"), "--observe-only"]);
+  assert.deepEqual(created[0]!.args, ["-I", adapterFile("vibe_delivery.py"), "--session"]);
+  assert.equal(first.delivery, "vibe-v1");
   assert.equal(created[0]!.env.VIBE_HOME, undefined);
   function select(index: number, method: string, id: string, params = {}, fail = false) {
     const file = created[index]!.env.SWITCHBOARD_TITLE_FILE!;

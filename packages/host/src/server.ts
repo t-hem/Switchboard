@@ -18,6 +18,7 @@ import { logSlowAsync } from "./latency.js";
 import type { SessionLedger } from "./ledger.js";
 import type { AgentRegistry } from "./registry.js";
 import { SessionError, type SessionManager } from "./sessions.js";
+import { registerSessionDelivery } from "./session-delivery.js";
 import type { AgentsConfigResponse, HealthResponse, HostConfig, Session } from "./types.js";
 import { scanWorkspaces } from "./workspaces.js";
 
@@ -401,6 +402,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       socket.on("error", cleanup);
     },
   );
+
+  // --- follow-up delivery to operator-launched PTYs (own auth; see session-delivery.ts)
+  await app.register(async (api) => registerSessionDelivery(api, deps.sessions, deps.hostConfig.token));
 
   // --- authenticated --------------------------------------------------------
   await app.register(async (api) => {

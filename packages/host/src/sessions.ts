@@ -14,6 +14,7 @@ import { configDir } from "./config.js";
 import { SCAN_BYTES, extractDisplay } from "./display.js";
 import type { DisplayFields } from "./display.js";
 import { RingBuffer } from "./ringbuffer.js";
+import { SessionDeliveries } from "./session-delivery.js";
 import { ConversationTitles, claudeTitleHook, piTitleExtension, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
 
@@ -97,6 +98,8 @@ export class SessionManager {
   readonly #dir = configDir();
   readonly #versions = DeliveryVersions.in(this.#dir);
   readonly #titles = new ConversationTitles(path.join(this.#dir, "conversation-titles.json"));
+  /** Follow-up delivery to operator-launched PTYs; see session-delivery.ts. */
+  readonly deliveries: SessionDeliveries;
 
   constructor(
     private readonly hostConfig: HostConfig,
@@ -105,6 +108,7 @@ export class SessionManager {
     private readonly backend: SessionBackend = createSessionBackend(hostConfig, configDir()),
     private readonly recordExit?: (session:Session)=>void,
   ) {
+    this.deliveries = new SessionDeliveries(hostConfig.token);
     for (const { session, handle } of backend.recover?.() ?? []) this.#register(session, handle);
   }
 
@@ -309,15 +313,17 @@ export class SessionManager {
         // Task launches carry their own validated flags; configureMcp adds the observer there.
         if (opts.taskMcp) { /* configureMcp */ }
         else if (harness === "codex") {
-          args.unshift(adapterFile("codex-delivery.mjs"), "--observe-only", executable);
+          args.unshift(adapterFile("codex-delivery.mjs"), "--session", executable);
           executable = process.execPath;
+          this.#enableDelivery(session, env, "codex-v1");
         }
         else if (harness === "vibe") {
           const python = vibePython(executable);
           if (python) {
             env.VIBE_INVOCATION_BIN ??= executable;
-            args.unshift("-I", adapterFile("vibe_delivery.py"), "--observe-only");
+            args.unshift("-I", adapterFile("vibe_delivery.py"), "--session");
             executable = python;
+            this.#enableDelivery(session, env, "vibe-v1");
           }
         }
         else if (harness === "pi") args.push("--extension", piTitleExtension());
@@ -348,6 +354,24 @@ export class SessionManager {
     this.#register(session, child);
     console.log(`[session ${id}] spawned ${opts.agent} (pid ${child.pid}) in ${cwd}`);
     return session;
+  }
+
+  /**
+   * An operator PTY whose adapter accepts follow-up prompts. Processes inside it (and the
+   * adapter) find their session and a token valid for it alone in the environment.
+   */
+  #enableDelivery(session: Session, env: Record<string, string>, adapter: "codex-v1" | "vibe-v1"): void {
+    session.delivery = adapter;
+    env.SWITCHBOARD_SESSION_ID = session.id;
+    env.SWITCHBOARD_DELIVERY_ORIGIN = "http://127.0.0.1:" + this.hostConfig.port;
+    env.SWITCHBOARD_DELIVERY_PATH = `/sessions/${session.id}/delivery/`;
+    env.SWITCHBOARD_DELIVERY_TOKEN = this.deliveries.token(session.id);
+  }
+
+  /** Whether a follow-up prompt can be queued for this PTY. */
+  acceptsDelivery(id: string): boolean {
+    const session = this.#sessions.get(id)?.session;
+    return !!session && session.status === "running" && !!session.delivery && !session.managed;
   }
 
   #register(session: Session, child: SessionHandle): void {
@@ -386,6 +410,7 @@ export class SessionManager {
       // process that refuses to die stays on record and is reported as an orphan.
       if (!this.backend.persistent) this.ledger.remove(id);
       this.backend.save?.(session);
+      this.deliveries.close(id);
       // The conversation's title stays in the map; only this PTY's report files go.
       for (const f of [observerFile(this.#dir, id), observerFile(this.#dir, id).replace(/\.json$/, ".settings.json")])
         fs.rmSync(f, { force: true });
