@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type TaskDetail, type TaskRow } from "../api/client.ts";
+import { api, type TaskDetail, type TaskRoute, type TaskRow } from "../api/client.ts";
 import type { HostEntry, HostState, SessionRef } from "../types.ts";
 const field = "block w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm";
 const button = "rounded border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-800";
@@ -39,6 +39,7 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
   const [source, setSource] = useState(""),
     [pages, setPages] = useState<number[]>([0]),
     [id, setId] = useState("");
+  const [routes, setRoutes] = useState<TaskRoute[]>([]);
   const [rows, setRows] = useState<TaskRow[]>([]),
     [next, setNext] = useState<number | null>(null);
   const [sources,setSources] = useState<string[]>([]);
@@ -53,6 +54,8 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
     setDetail(null);
     setRows([]);
     setNext(null);
+    // Counts are informational; a failed read must not hide the history.
+    api.taskRoutes(entry).then((r) => { if (current) setRoutes(r); }).catch(() => undefined);
     Promise.all([
       api.taskPage(entry, source, pages.at(-1) ?? 0),
       id ? api.taskDetail(entry, id) : null,
@@ -100,6 +103,14 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
             ))}
         </select>
       </label>
+      {source && (() => {
+        const route = routes.find((r) => r.source === source);
+        return route?.active !== undefined && (
+          <p className="text-xs text-neutral-400">
+            Current tasks: {route.active}{route.limit !== undefined && ` of ${route.limit}`}
+          </p>
+        );
+      })()}
       {loading && <p className="text-neutral-400">Loading task history…</p>}
       {error && (
         <p role="alert" className="text-amber-300">

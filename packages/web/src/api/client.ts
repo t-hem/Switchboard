@@ -71,7 +71,7 @@ export type GateRow = {
 };
 export type GateDetail = GateRow & { request: unknown; reply: unknown; jev_request: unknown; jev_response: unknown };
 
-export type TaskRoute={source:string;hosts:string[];selectedHost:string|null};
+export type TaskRoute={source:string;hosts:string[];selectedHost:string|null;active?:number;limit?:number};
 export type TaskRow={cursor:number;id:string;source:string;status:string;createdAt:number;title:string};
 export type TaskDetail={id:string;source:string;status:string;createdAt:number;result:unknown;events:{at:number;kind:string}[];attempts:{id:string;host:string;sessionId:string|null;kind:string;onCompletion:string}[]};
 export type Origin=NonNullable<Session["managed"]>&{attempt:string;sessionId:string};

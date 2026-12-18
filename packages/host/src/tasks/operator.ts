@@ -8,7 +8,11 @@ export class TaskOperator {
   sources(): string[] {
     return this.db.prepare("SELECT DISTINCT source FROM tasks ORDER BY source").all().map(row=>String(row.source));
   }
-  routes(config?: TaskLaunch) {
+  /** Tasks holding one of the source's concurrency slots, counted exactly as the gate counts them. */
+  active(source: string): number {
+    return Number(this.db.prepare("SELECT count(*) AS n FROM launch_slots WHERE source=? AND (expires=-1 OR expires>?)").get(source, Date.now())?.n ?? 0);
+  }
+  routes(config?: TaskLaunch, limit?: number) {
     const applications = config?.applications ?? {};
     const sources = new Set([
       ...Object.keys(applications),
@@ -21,6 +25,8 @@ export class TaskOperator {
         : [...new Set(Object.values(applications[source]?.profiles ?? {}).flat().map(option => option.host))],
       selectedHost:
         this.db.prepare("SELECT host FROM application_hosts WHERE source=?").get(source)?.host ?? null,
+      active: this.active(source),
+      ...(limit !== undefined && { limit }),
     }));
   }
   select(config: TaskLaunch | undefined, source: string, host: unknown) {
