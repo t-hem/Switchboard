@@ -1,26 +1,59 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type GateSettings, type GateRow, type GateDetail } from "../api/client.ts";
+import { api, type GateSettings, type GateRow, type GateDetail, type TaskRoute } from "../api/client.ts";
 import type { HostEntry, HostState } from "../types.ts";
 
 const button = "rounded border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800 disabled:opacity-50";
 
-export function TaskGateSettings({ states }: { states: HostState[] }) {
+export function TaskSettings({ states }: { states: HostState[] }) {
   const [selected, select] = useState("");
   const host = states.find(s => s.entry.id === selected)?.entry ?? states[0]?.entry;
   if (!host) return null;
   return <section>
-    <h3 className="mb-2 text-xs uppercase tracking-wide text-neutral-500">Task launch checks</h3>
+    <h3 className="mb-2 text-xs uppercase tracking-wide text-neutral-500">Tasks</h3>
     {states.length > 1 && <label className="block text-xs">Host
       <select className="ml-2 rounded bg-neutral-800 p-2" value={host.id} onChange={e => select(e.target.value)}>
         {states.map(s => <option key={s.entry.id} value={s.entry.id}>{s.entry.label}</option>)}
       </select></label>}
+    <TaskWorkers key={"w" + host.id + host.baseUrl + host.token} host={host}/>
     <HostGate key={host.id + host.baseUrl + host.token} host={host}/>
   </section>;
 }
 
+/** Pins a source's new tasks to one worker; this changes dispatch, not the history view. */
+function TaskWorkers({ host }: { host: HostEntry }) {
+  const [routes, setRoutes] = useState<TaskRoute[]>();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [reload, refresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api.taskRoutes(host).then(r => { if (active) setRoutes(r); }).catch(() => { if (active) setRoutes([]); });
+    return () => { active = false; };
+  }, [host.id, host.token, host.baseUrl, reload]);
+  async function choose(source: string, worker: string) {
+    setBusy(source); setError("");
+    try { await api.chooseTaskHost(host, source, worker || null); }
+    catch (e) { setError(String(e)); }
+    finally { setBusy(""); refresh(n => n + 1); }
+  }
+  const pinnable = routes?.filter(r => r.hosts.length) ?? [];
+  if (!pinnable.length) return null;
+  return <div className="space-y-2 py-2">
+    <p className="text-sm text-neutral-300">Worker for each source's new tasks</p>
+    {pinnable.map(r => <label key={r.source} className="flex items-center gap-3 text-sm">
+      <span className="min-w-0 flex-1 truncate">{r.source}</span>
+      <select className="rounded bg-neutral-800 p-2" value={r.selectedHost ?? ""} disabled={busy === r.source}
+        onChange={e => void choose(r.source, e.target.value)}>
+        <option value="">Use profile routing</option>
+        {[...new Set([...r.hosts, ...(r.selectedHost ? [r.selectedHost] : [])])].map(h => <option key={h}>{h}</option>)}
+      </select>
+    </label>)}
+    {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+  </div>;
+}
+
 function HostGate({ host }: { host: HostEntry }) {
   const [settings, setSettings] = useState<GateSettings>();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
   const [reload, refresh] = useState(0);
@@ -29,19 +62,8 @@ function HostGate({ host }: { host: HostEntry }) {
     api.gate(host).then(s => { if (active) setSettings(s); }).catch(e => { if (active) setError(String(e)); });
     return () => { active = false; };
   }, [host.id, host.token, host.baseUrl, reload]);
-  async function toggle() {
-    setBusy(true); setError("");
-    try { setSettings(await api.setGate(host, !settings?.enabled)); }
-    catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
-  }
   return <div className="space-y-2 py-2">
-    {settings?.configured && <>
-      <label className="flex items-center gap-3 text-sm">
-        <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={toggle}/>Use JEV for new task PTYs
-      </label>
-      <button className={button} onClick={() => setOpen(true)}>Inspect incoming requests</button>
-    </>}
+    {settings?.configured && <button className={button} onClick={() => setOpen(true)}>Inspect incoming requests</button>}
     {settings && !settings.configured && <p className="text-sm text-neutral-400">Task intake is disabled on {host.label}.</p>}
     {error && <p role="alert" className="text-sm text-red-300">{error} <button className={button} onClick={() => { setError(""); refresh(n => n + 1); }}>Retry</button></p>}
     {open && <Inspector host={host} close={() => setOpen(false)}/>}

@@ -11,7 +11,7 @@ on the tailnet.
 The agent processes always run on the machine that owns the repo. Switchboard is
 transport and dispatch only.
 
-The **Hosts** tab lists sessions by machine. **Applications** groups managed sessions by the source supplied by the caller. **Tasks** shows task history, results and linked PTYs. Use **Settings → Task launch checks** to inspect incoming requests and JEV decisions.
+The **Hosts** tab lists sessions by machine. **Applications** groups managed sessions by the source supplied by the caller. **Tasks** shows task history, results and linked PTYs. Use **Settings → Tasks** to choose which worker runs each source's new tasks and to inspect incoming requests.
 
 External applications submit a harness, model and optional prompt and MCP servers to a managed Linux worker. A successful create returns the task and PTY identifiers. Applications own work selection and retry scheduling. See the [task API](GENERIC-TASK-INTAKE.md) and [follow-up support by harness](FOLLOW-UP-DELIVERY.md).
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type TaskDetail, type TaskRoute, type TaskRow } from "../api/client.ts";
+import { api, type TaskDetail, type TaskRow } from "../api/client.ts";
 import type { HostEntry, HostState, SessionRef } from "../types.ts";
 const field = "block w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm";
 const button = "rounded border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-800";
@@ -39,13 +39,11 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
   const [source, setSource] = useState(""),
     [pages, setPages] = useState<number[]>([0]),
     [id, setId] = useState("");
-  const [routes, setRoutes] = useState<TaskRoute[]>([]),
-    [rows, setRows] = useState<TaskRow[]>([]),
+  const [rows, setRows] = useState<TaskRow[]>([]),
     [next, setNext] = useState<number | null>(null);
   const [sources,setSources] = useState<string[]>([]);
   const [detail, setDetail] = useState<TaskDetail | null>(null),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
     [refresh, setRefresh] = useState(0),
     [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -56,14 +54,12 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
     setRows([]);
     setNext(null);
     Promise.all([
-      api.taskRoutes(entry),
       api.taskPage(entry, source, pages.at(-1) ?? 0),
       id ? api.taskDetail(entry, id) : null,
     ])
-      .then(([routes, page, detail]) => {
+      .then(([page, detail]) => {
         if (current) {
-          setRoutes(routes);
-          setSources(page.sources ?? [...new Set([...routes.map(r=>r.source),...page.tasks.map(t=>t.source)])].sort());
+          setSources(page.sources ?? [...new Set(page.tasks.map(t=>t.source))].sort());
           setRows(page.tasks);
           setNext(page.next);
           setDetail(detail);
@@ -79,19 +75,6 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
       current = false;
     };
   }, [entry, source, pages, id, refresh]);
-  const route = routes.find((r) => r.source === source);
-  async function changeHost(host: string) {
-    setBusy(true);
-    setError("");
-    try {
-      await api.chooseTaskHost(entry, source, host || null);
-      setRefresh((v) => v + 1);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <div className="space-y-3 text-sm">
       <div className="flex justify-between">
@@ -117,22 +100,6 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
             ))}
         </select>
       </label>
-      {!!route?.hosts.length && (
-        <label className="block text-xs">
-          Worker for new tasks
-          <select
-            className={field}
-            value={route.selectedHost ?? ""}
-            disabled={busy}
-            onChange={(e) => void changeHost(e.target.value)}
-          >
-            <option value="">Use profile routing</option>
-            {[...new Set([...route.hosts, ...(route.selectedHost ? [route.selectedHost] : [])])].map((h) => (
-              <option key={h}>{h}</option>
-            ))}
-          </select>
-        </label>
-      )}
       {loading && <p className="text-neutral-400">Loading task history…</p>}
       {error && (
         <p role="alert" className="text-amber-300">

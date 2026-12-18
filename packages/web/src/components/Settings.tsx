@@ -3,7 +3,7 @@ import { useState } from "react";
 import { setClientLabel } from "../state/hosts.ts";
 import type { AgentsConfigResponse, HostEntry, HostState } from "../types.ts";
 import { AgentsEditor } from "./AgentsEditor.tsx";
-import { TaskGateSettings } from "./TaskGateSettings.tsx";
+import { TaskSettings } from "./TaskSettings.tsx";
 import { HostSetup } from "./HostSetup.tsx";
 import { relativeTime } from "./StatusDot.tsx";
 
@@ -167,7 +167,7 @@ export function Settings({
               />
             </label>
           </section>
-          <TaskGateSettings states={states} />
+          <TaskSettings states={states} />
         </div>
       </div>
     </div>

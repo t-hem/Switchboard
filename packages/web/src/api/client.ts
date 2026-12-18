@@ -82,9 +82,6 @@ export const api = {
   taskPage:(entry:HostEntry,source:string,before:number)=>request<{tasks:TaskRow[];next:number|null;sources?:string[]}>(entry,"/operator/tasks?"+new URLSearchParams({...source && {source},...before && {before:String(before)}})),
   taskDetail:(entry:HostEntry,id:string)=>request<TaskDetail>(entry,"/operator/tasks/"+encodeURIComponent(id)),
   gate: (entry: HostEntry) => request<GateSettings>(entry, "/task-gate"),
-  setGate: (entry: HostEntry, enabled: boolean) => request<GateSettings>(entry, "/task-gate", {
-    method: "PUT", body: JSON.stringify({ enabled }),
-  }),
   gateHistory: (entry: HostEntry) => request<GateRow[]>(entry, "/task-gate/requests"),
   gateDetail: (entry: HostEntry, id: number) => request<GateDetail>(entry, "/task-gate/requests/" + id),
 
