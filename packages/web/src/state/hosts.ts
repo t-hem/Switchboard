@@ -7,6 +7,7 @@ const CLIENT_ID_KEY = "switchboard.clientId";
 const CLIENT_LABEL_KEY = "switchboard.clientLabel";
 const SIDEBAR_KEY = "switchboard.sidebarCollapsed";
 const LOCKED_KEY = "switchboard.lockedSessions";
+const ORDER_KEY = "switchboard.sessionOrder";
 
 /** localStorage throws in some privacy modes; never let that take the app down. */
 function read(key: string): string | null {
@@ -117,4 +118,24 @@ export function lockedSessions(): Set<string> {
 
 export function saveLockedSessions(ids: Iterable<string>): void {
   write(LOCKED_KEY, JSON.stringify([...ids]));
+}
+
+/**
+ * The operator's order for the session list, as row keys (see `rowKey`). Client-local
+ * for the same reason as locks: it is how *this* screen is arranged, and the list
+ * spans hosts that know nothing of each other.
+ */
+export function sessionOrder(): string[] {
+  const raw = read(ORDER_KEY);
+  if (raw === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSessionOrder(keys: string[]): void {
+  write(ORDER_KEY, JSON.stringify(keys));
 }

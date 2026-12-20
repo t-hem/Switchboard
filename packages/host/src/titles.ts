@@ -61,6 +61,55 @@ export function prepareObserver(dir: string, sessionId: string): string {
   return file;
 }
 
+/**
+ * Where a PTY's harness adapter reports the prompts it is holding open for the operator:
+ * an approval or a question it cannot continue past. The file maps one key per open
+ * prompt (a request ID, a callback ID, an agent) to its kind and start time, and is
+ * removed when the last one is answered. Beside the observer file, so the startup sweep
+ * removes it with the rest.
+ */
+export function attentionFile(dir: string, sessionId: string): string {
+  return path.join(dir, "conversations", sessionId + ".attention.json");
+}
+
+export type Attention = { kind: "approval" | "question"; since: number };
+
+/** The most recently opened prompt in an attention file, or null when none (or unreadable). */
+export function readAttention(file: string): Attention | null {
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (typeof raw !== "object" || raw === null) return null;
+    let found: Attention | null = null;
+    for (const entry of Object.values(raw as Record<string, unknown>)) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const { kind, at } = entry as Record<string, unknown>;
+      if ((kind !== "approval" && kind !== "question") || typeof at !== "number" || !Number.isFinite(at)) continue;
+      if (!found || at > found.since) found = { kind, since: at };
+    }
+    return found;
+  } catch {
+    return null;
+  }
+}
+
+/** The Claude hooks that report a permission dialog or question, and its answer. */
+export function claudeAttentionHooks(): Record<string, { matcher?: string; hooks: object[] }[]> {
+  const hook = [{ type: "command", command: process.execPath, args: [adapterFile("claude-attention.mjs")], timeout: 10 }];
+  const events = ["PermissionRequest", "PostToolUse", "PostToolUseFailure", "PermissionDenied",
+    "UserPromptSubmit", "Stop", "StopFailure", "SubagentStop", "SessionStart", "SessionEnd"];
+  return {
+    ...Object.fromEntries(events.map((e) => [e, [{ hooks: hook }]])),
+    Notification: [{ matcher: "elicitation_dialog|elicitation_complete|elicitation_response", hooks: hook }],
+  };
+}
+
+/** Merge hook maps event by event, keeping every entry. */
+export function mergeHooks(...maps: Record<string, object[]>[]): Record<string, object[]> {
+  const out: Record<string, object[]> = {};
+  for (const map of maps) for (const [event, entries] of Object.entries(map)) (out[event] ??= []).push(...entries);
+  return out;
+}
+
 /** Parse what the hook wrote. Anything malformed is treated as no observation. */
 export function readObservation(file: string): (Conversation & { source: string }) | null {
   try {

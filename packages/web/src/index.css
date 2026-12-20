@@ -82,3 +82,15 @@ body {
     display: block;
   }
 }
+
+/* A session waiting on the operator: its left bar flashes until the prompt is answered. */
+@keyframes attention-flash {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}
+.attention-flash {
+  animation: attention-flash 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .attention-flash { animation: none; }
+}

@@ -1,10 +1,26 @@
 import { sessionTitle } from "../state/sessionTitle.ts";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { api } from "../api/client.ts";
 import { lockedSessions, saveLockedSessions } from "../state/hosts.ts";
-import type { HostState, SessionRef } from "../types.ts";
-import { StatusDot, activityOf, relativeTime } from "./StatusDot.tsx";
+import { relativeTime } from "../state/relativeTime.ts";
+import { rowKey, useSessionOrder } from "../state/useSessionOrder.ts";
+import type { HostState, Session, SessionRef } from "../types.ts";
+
+/**
+ * The folder a session runs in. A home or drive root says nothing on its own ("tom"),
+ * so those show the whole path instead.
+ */
+export function folderLabel(cwd: string): string {
+  const trimmed = cwd.replace(/[\\/]+$/, "") || cwd;
+  if (/^(\/|\/root|\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:|[A-Za-z]:\\Users\\[^\\]+)$/i.test(trimmed)) return cwd;
+  return trimmed.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
+}
+
+const ASKING: Record<NonNullable<Session["attention"]>["kind"], string> = {
+  approval: "Waiting for your approval",
+  question: "Asking you a question",
+};
 
 export function SessionList({
   byApplication,
@@ -46,9 +62,46 @@ export function SessionList({
   }, []);
 
   const [renameError, setRenameError] = useState("");
+  const { ordered, move } = useSessionOrder(merged, states);
   const groups:{title:string|null;host?:HostState;rows:SessionRef[]}[]=byApplication
-    ? [...new Set(merged.map(r=>r.session.managed?.source??null))].map(title=>({title,rows:merged.filter(r=>(r.session.managed?.source??null)===title)}))
-    : states.map(host=>({title:host.entry.label,host,rows:merged.filter(r=>r.hostId===host.entry.id)}));
+    ? [...new Set(ordered.map(r=>r.session.managed?.source??null))].map(title=>({title,rows:ordered.filter(r=>(r.session.managed?.source??null)===title)}))
+    : states.map(host=>({title:host.entry.label,host,rows:ordered.filter(r=>r.hostId===host.entry.id)}));
+
+  // Dragging by the grip: pointer events rather than HTML drag and drop, which touch
+  // screens do not deliver. A row is dropped before the row whose middle is below the
+  // pointer, or after the last row of its own section.
+  const rowEls = useRef(new Map<string, HTMLDivElement>());
+  const [drag, setDrag] = useState<{ key: string; group: string[]; before: string | null } | null>(null);
+  const targetFor = (group: string[], y: number): string | null => {
+    for (const key of group) {
+      const rect = rowEls.current.get(key)?.getBoundingClientRect();
+      if (rect && y < rect.top + rect.height / 2) return key;
+    }
+    return null;
+  };
+  const gripHandlers = (key: string, group: string[]) => ({
+    onPointerDown: (e: ReactPointerEvent<HTMLSpanElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDrag({ key, group, before: key });
+    },
+    onPointerMove: (e: ReactPointerEvent<HTMLSpanElement>) => {
+      if (drag?.key !== key) return;
+      const before = targetFor(group, e.clientY);
+      if (before !== drag.before) setDrag({ ...drag, before });
+    },
+    onPointerUp: () => {
+      if (drag?.key === key) move(group, key, drag.before);
+      setDrag(null);
+    },
+    onPointerCancel: () => setDrag(null),
+    onKeyDown: (e: ReactKeyboardEvent<HTMLSpanElement>) => {
+      const i = group.indexOf(key);
+      if (e.key === "ArrowUp" && i > 0) { e.preventDefault(); move(group, key, group[i - 1]!); }
+      if (e.key === "ArrowDown" && i < group.length - 1) { e.preventDefault(); move(group, key, group[i + 2] ?? null); }
+    },
+  });
   return (
     <div className="flex flex-col">
       {renameError && <p role="alert" className="px-4 py-2 text-sm text-red-300">{renameError}</p>}
@@ -61,7 +114,10 @@ export function SessionList({
             {host?.status === "ok" && rows.length === 0 && (
               <p className="px-4 py-3 text-sm text-neutral-600">No sessions.</p>
             )}
-            {rows.map(({ session,hostId }) => {
+            {rows.map((row) => {
+              const { session, hostId } = row;
+              const key = rowKey(row);
+              const group = rows.map(rowKey);
               const state=host??states.find(s=>s.entry.id===hostId);
               if(!state)return null;
               const reachable=state.status==="ok";
@@ -71,46 +127,47 @@ export function SessionList({
                 setArming(null);
                 void api.killSession(state.entry, session.id).finally(onChanged);
               };
+              const asking = reachable && session.status === "running" ? session.attention : undefined;
+              const dropHere = drag !== null && drag.key !== key && drag.before === key;
+              const dropAfter = drag !== null && drag.group.includes(key) && drag.before === null && key === group.at(-1) && drag.key !== key;
               return (
                 <div
-                  key={hostId+":"+session.id}
-                  className={`flex w-full items-center gap-3 border-l-2 px-4 py-2.5 text-left transition-colors ${
+                  key={key}
+                  ref={(el) => { if (el) rowEls.current.set(key, el); else rowEls.current.delete(key); }}
+                  className={`relative flex w-full items-center gap-3 border-l-2 px-4 py-2.5 text-left transition-colors ${
                     selectedId === session.id
                       ? "border-l-neutral-300 bg-neutral-800/60"
                       : "border-l-transparent hover:bg-neutral-900"
-                  } ${reachable ? "" : "opacity-50"}`}
+                  } ${reachable ? "" : "opacity-50"} ${drag?.key === key ? "opacity-40" : ""}`}
                 >
+                  {asking && (
+                    <span className="attention-flash pointer-events-none absolute inset-y-0 -left-0.5 w-[3px] bg-red-500"
+                      title={ASKING[asking.kind]} aria-label={ASKING[asking.kind]} role="status" />
+                  )}
+                  {dropHere && <span className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-sky-400" />}
+                  {dropAfter && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-sky-400" />}
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    title="Drag to reorder (or focus and use the arrow keys)"
+                    aria-label={`Reorder ${sessionTitle(session)}`}
+                    className="-ml-1 shrink-0 cursor-grab touch-none select-none px-0.5 text-sm leading-none text-neutral-600 hover:text-neutral-300 active:cursor-grabbing"
+                    {...gripHandlers(key, group)}
+                  >⠿</span>
                   <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     onClick={() => onSelect(state.entry.id, session.id)}>
-                  <StatusDot activity={reachable ? activityOf(session, now) : "unknown"} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-neutral-200">
                       {sessionTitle(session)}
                     </span>
-                    <span className="block truncate text-xs text-neutral-500">
+                    <span className="block truncate text-xs text-neutral-500" title={session.cwd}>
                       {!reachable
-                        ? "host unreachable — state unknown"
+                        ? "host unreachable · "
                         : session.status === "exited"
-                          ? `exited${session.exitCode !== null ? ` (${session.exitCode})` : ""}`
-                          : relativeTime(session.lastOutputAt, now)}
-                      {/* An exited session has no pid worth reporting — the process is
-                          already gone. The space it occupied is the natural home for
-                          the control that clears the row. */}
-                      {reachable && session.status === "exited" ? null : (
-                        <>
-                          {" · pid "}
-                          {session.pid}
-                        </>
-                      )}
-                      {session.model !== undefined && (
-                        <>
-                          {" · "}
-                          <span className="text-neutral-400">{session.model}</span>
-                        </>
-                      )}
+                          ? `exited${session.exitCode !== null ? ` (${session.exitCode})` : ""} · `
+                          : ""}
+                      {folderLabel(session.cwd)} · {session.agent}
                     </span>
-                    <span className="block truncate text-xs text-neutral-500" title={session.cwd}>{session.cwd}</span>
-                    <span className="block truncate text-xs text-neutral-500">{session.agent}</span>
                     {(byApplication || session.managed) && <span className="block truncate text-xs text-neutral-400">
                       {[byApplication?state.entry.label:session.managed?.source,session.managed?.kind==="permanent"?"Permanent agent":session.managed?"Temporary task":null].filter(Boolean).join(" · ")}
                     </span>}

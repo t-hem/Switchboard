@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { adapterFile } from "./adapters.js";
-import { claudeTitleHook, piTitleExtension } from "../titles.js";
+import { claudeAttentionHooks, claudeTitleHook, mergeHooks, piTitleExtension } from "../titles.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,6 +52,7 @@ export function configureMcp(
     if (env.SWITCHBOARD_TITLE_FILE) flags.push("--extension", piTitleExtension());
   } else if (harness === "claude") {
     const title = env.SWITCHBOARD_TITLE_FILE ? [{ hooks:[claudeTitleHook()] }] : [];
+    const attention = env.SWITCHBOARD_ATTENTION_FILE ? claudeAttentionHooks() : {};
     if (binding.delivery === "claude-v1") {
       const id = randomUUID();
       env.SWITCHBOARD_CLAUDE_ID = id;
@@ -60,14 +61,14 @@ export function configureMcp(
         args:["-I", adapterFile("claude_delivery.py")] };
       const wake = { hooks:[{ ...command, asyncRewake:true, timeout:604800 }] };
       flags.push("--session-id", id, "--settings", write("delivery.json", JSON.stringify({
-        hooks:{
+        hooks:mergeHooks({
           // StopFailure replaces Stop on an API error: it reports the stall and keeps follow-ups deliverable.
           SessionStart:[wake, ...title], Stop:[wake], StopFailure:[wake], UserPromptSubmit:[{hooks:[command]}],
           PostToolUse:[{matcher:"mcp__switchboard__receive_followup",hooks:[command]}]
-        }
+        }, attention)
       })), "--allowedTools", "mcp__switchboard__receive_followup");
     } else if (title.length) {
-      flags.push("--settings", write("title.json", JSON.stringify({ hooks:{ SessionStart:title } })));
+      flags.push("--settings", write("title.json", JSON.stringify({ hooks:mergeHooks({ SessionStart:title }, attention) })));
     }
     const mcpServers = Object.fromEntries(
       binding.servers.map((s) => [

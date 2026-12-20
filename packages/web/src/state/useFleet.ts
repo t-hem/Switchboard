@@ -89,13 +89,13 @@ export function useFleet(hosts: HostEntry[]): {
     return () => clearInterval(timer);
   }, [hosts, refresh]);
 
-  // The session that just did something floats to the top.
+  // Unordered: the list shows sessions in the operator's own order (useSessionOrder).
   const merged = useMemo(() => {
     const rows: SessionRef[] = [];
     for (const state of states.values()) {
       for (const session of state.sessions) rows.push({ hostId: state.entry.id, session });
     }
-    return rows.sort((a, b) => b.session.lastOutputAt - a.session.lastOutputAt);
+    return rows;
   }, [states]);
 
   return { states, merged, refresh };

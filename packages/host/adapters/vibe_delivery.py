@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from delivery import Deliveries
@@ -34,6 +35,81 @@ def report_title(session_id, source):
         pass  # Cosmetic: keep forwarding the TUI response.
 
 
+class Attention:
+    """Approvals and questions the TUI is showing and waiting on, by callback entry.
+
+    Vibe streams each one as a history entry of type "callback" that opens with state
+    "open" and is patched to answered, cancelled or expired. The file at
+    SWITCHBOARD_ATTENTION_FILE lists the open ones; it is cosmetic, so failures pass.
+    """
+
+    KINDS = {"approval": "approval", "user_input": "question"}
+
+    def __init__(self):
+        self.file = os.environ.get("SWITCHBOARD_ATTENTION_FILE")
+        self.open = {}  # entry id -> (session id, report)
+
+    def write(self):
+        if not self.file:
+            return
+        try:
+            if not self.open:
+                Path(self.file).unlink(missing_ok=True)
+                return
+            tmp = f"{self.file}.{os.getpid()}.tmp"
+            with open(tmp, "w", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+                json.dump({k: v[1] for k, v in self.open.items()}, out)
+            os.replace(tmp, self.file)
+        except OSError:
+            pass
+
+    def entry(self, session_id, entry):
+        if not isinstance(entry, dict) or entry.get("type") != "callback":
+            return False
+        entry_id = entry.get("id")
+        state = (entry.get("state") or {}).get("status")
+        kind = self.KINDS.get((entry.get("detail") or {}).get("kind"))
+        if state == "open" and kind and entry_id not in self.open:
+            self.open[entry_id] = (session_id, {"kind": kind, "at": int(time.time() * 1000)})
+            return True
+        if state != "open" and entry_id in self.open:
+            del self.open[entry_id]
+            return True
+        return False
+
+    def observe(self, method, params, result):
+        changed = False
+        if method == "history/entryAdded":
+            changed = self.entry(params.get("sessionId"), params.get("entry"))
+        elif method == "history/entryUpdated" and params.get("entryId") in self.open:
+            for op in params.get("patch") or []:
+                value = op.get("value")
+                status = value.get("status") if op.get("path") == "/state" and isinstance(value, dict) else \
+                    value if op.get("path") == "/state/status" else None
+                if status and status != "open":
+                    del self.open[params["entryId"]]
+                    changed = True
+                    break
+        elif method == "turn/completed":
+            # A turn that ends, however it ends, is no longer waiting on anything.
+            session_id = (params.get("turn") or {}).get("sessionId") or params.get("sessionId")
+            for entry_id in [k for k, v in self.open.items() if v[0] == session_id]:
+                del self.open[entry_id]
+                changed = True
+        # A snapshot (or a session/* response) restates the session's open callbacks.
+        state = params.get("state") if method == "session/snapshot" else (result or {}).get("state")
+        if isinstance(state, dict) and isinstance(state.get("session"), dict):
+            session_id = state["session"].get("id")
+            listed = {c.get("id") for c in state.get("activeCallbacks") or [] if isinstance(c, dict)}
+            for entry_id in [k for k, v in self.open.items() if v[0] == session_id and k not in listed]:
+                del self.open[entry_id]
+                changed = True
+            for callback in state.get("activeCallbacks") or []:
+                changed = self.entry(session_id, callback) or changed
+        if changed:
+            self.write()
+
+
 def relay(server_args, observe_only, session_mode=False):
     server = subprocess.Popen(server_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     deliveries = None if observe_only else Deliveries()
@@ -42,6 +118,7 @@ def relay(server_args, observe_only, session_mode=False):
     opening = {}
     selected = None
     injected = set()
+    attention = Attention()
 
     def write(line):
         with write_lock:
@@ -89,6 +166,10 @@ def relay(server_args, observe_only, session_mode=False):
                 session = target  # an operator PTY delivers to the conversation on screen
         params = message.get("params", {})
         method = message.get("method")
+        try:
+            attention.observe(method, params if isinstance(params, dict) else {}, message.get("result") if isinstance(message.get("result"), dict) else None)
+        except Exception:
+            pass  # Cosmetic: never interrupt the relay.
         if deliveries and session and method in ("turn/started", "turn/completed"):
             turn = params.get("turn") or {}
             if (turn.get("sessionId") or params.get("sessionId")) == session:
@@ -102,6 +183,8 @@ def relay(server_args, observe_only, session_mode=False):
                 deliveries.confirm(entry.get("id"))
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
+    attention.open.clear()
+    attention.write()
     return server.wait()
 
 

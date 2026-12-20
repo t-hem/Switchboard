@@ -25,6 +25,8 @@ export type Session = {
   delivery?: "codex-v1" | "vibe-v1";
   backend?: "direct" | "tmux";
   recovery?: string;
+  /** An approval or question the harness is waiting on the operator to answer. */
+  attention?: { kind: "approval" | "question"; since: number };
   /** Best-effort, read from scrollback by the host's agents.json patterns. Often absent. */
   model?: string;
   title?: string;

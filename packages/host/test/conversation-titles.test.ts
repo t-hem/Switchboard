@@ -260,3 +260,63 @@ test("a title is not adopted by a conversation that clear, new or fork began", a
   await reportPi(created[1]!.env.SWITCHBOARD_TITLE_FILE!, "pi-new", "new");
   assert.equal(sessions.get(p.id)!.titles!.user, null);
 });
+
+function hook(attention: string, event: Record<string, unknown>) {
+  // Run the real attention hook, as Claude would.
+  execFileSync(process.execPath, [adapterFile("claude-attention.mjs")], {
+    input: JSON.stringify(event), env: { SWITCHBOARD_ATTENTION_FILE: attention },
+  });
+}
+
+test("a Claude prompt shows as attention until it is answered", () => {
+  const { sessions, created } = setup();
+  const s = sessions.create({ agent: "claude", cwd: process.cwd() });
+  const req = created[0]!;
+  const attention = req.env.SWITCHBOARD_ATTENTION_FILE!;
+  const settings = JSON.parse(fs.readFileSync(req.args[req.args.indexOf("--settings") + 1]!, "utf8"));
+  assert.deepEqual(settings.hooks.PermissionRequest[0].hooks[0].args, [adapterFile("claude-attention.mjs")]);
+  assert.deepEqual(settings.hooks.SessionStart[0].hooks[0].args, [adapterFile("session-start-title.mjs"), "claude"]);
+  report(req.env.SWITCHBOARD_TITLE_FILE!, "conv-A", "startup");
+
+  assert.equal(sessions.get(s.id)!.attention, undefined);
+  hook(attention, { hook_event_name: "PermissionRequest", tool_name: "Bash" });
+  assert.equal(sessions.get(s.id)!.attention!.kind, "approval");
+  // Arrow keys move through the options; they answer nothing.
+  sessions.write(s.id, "\x1b[B");
+  assert.equal(sessions.get(s.id)!.attention!.kind, "approval");
+  hook(attention, { hook_event_name: "PostToolUse", tool_name: "Bash" });
+  assert.equal(sessions.get(s.id)!.attention, undefined);
+  assert.equal(fs.existsSync(attention), false);
+
+  // A subagent's prompt is not closed by the main agent's tools, only by its own.
+  hook(attention, { hook_event_name: "PermissionRequest", tool_name: "Edit", agent_id: "sub1" });
+  hook(attention, { hook_event_name: "PostToolUse", tool_name: "Read" });
+  assert.equal(sessions.get(s.id)!.attention!.kind, "approval");
+  hook(attention, { hook_event_name: "PostToolUse", tool_name: "Edit", agent_id: "sub1" });
+  assert.equal(sessions.get(s.id)!.attention, undefined);
+
+  // Refusing runs no hook: the keystroke that closes the dialog sets the report aside.
+  hook(attention, { hook_event_name: "PermissionRequest", tool_name: "AskUserQuestion" });
+  assert.equal(sessions.get(s.id)!.attention!.kind, "question");
+  sessions.write(s.id, "\x1b");
+  assert.equal(sessions.get(s.id)!.attention, undefined);
+  // ...but a prompt opened after that keystroke shows again.
+  const later = Date.now() + 5;
+  while (Date.now() < later) { /* the next report must carry a later timestamp */ }
+  hook(attention, { hook_event_name: "PermissionRequest", tool_name: "Bash" });
+  assert.equal(sessions.get(s.id)!.attention!.kind, "approval");
+  hook(attention, { hook_event_name: "UserPromptSubmit" });
+  assert.equal(sessions.get(s.id)!.attention, undefined);
+});
+
+test("task launches report Claude prompts alongside the delivery hooks", () => {
+  const dirFor = fs.mkdtempSync(path.join(os.tmpdir(), "sb-attn-task-"));
+  const binding = { token: "x", delivery: "claude-v1", servers: [{ name: "switchboard", url: "http://127.0.0.1:1/task-mcp/switchboard" }] };
+  const { args } = configureMcp(path.join(dirFor, "b"), "claude", binding as never, [],
+    { SWITCHBOARD_TITLE_FILE: path.join(dirFor, "t.json"), SWITCHBOARD_ATTENTION_FILE: path.join(dirFor, "a.json") });
+  const hooks = JSON.parse(fs.readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")).hooks;
+  assert.equal(hooks.Stop.length, 2);
+  assert.ok(hooks.PostToolUse.some((h: { matcher?: string }) => h.matcher === "mcp__switchboard__receive_followup"));
+  assert.deepEqual(hooks.PermissionRequest[0].hooks[0].args, [adapterFile("claude-attention.mjs")]);
+  fs.rmSync(dirFor, { recursive: true, force: true });
+});

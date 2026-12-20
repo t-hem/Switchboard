@@ -26,6 +26,11 @@ export type Session = {
   backend?: "direct" | "tmux";
   recovery?: string;
   /**
+   * An approval or question the harness is holding open for the operator, as its adapter
+   * reported it. Attached per response from the PTY's attention file; never persisted.
+   */
+  attention?: { kind: "approval" | "question"; since: number };
+  /**
    * Read out of the rendered scrollback with the agent's own `display` patterns and
    * attached per response — never persisted, never acted on. Absent when nothing
    * matched, which is the normal case for an agent with no patterns configured.

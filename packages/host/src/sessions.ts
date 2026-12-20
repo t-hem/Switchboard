@@ -15,7 +15,7 @@ import { SCAN_BYTES, extractDisplay } from "./display.js";
 import type { DisplayFields } from "./display.js";
 import { RingBuffer } from "./ringbuffer.js";
 import { SessionDeliveries } from "./session-delivery.js";
-import { ConversationTitles, claudeTitleHook, piTitleExtension, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
+import { ConversationTitles, attentionFile, claudeAttentionHooks, claudeTitleHook, mergeHooks, readAttention, piTitleExtension, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
 
 const DEFAULT_COLS = 80;
@@ -70,6 +70,12 @@ type SessionRuntime = {
   display: { at: number; title: string | undefined; fields: DisplayFields } | null;
   /** Inode and mtime of the observer file last applied, so an unchanged file is one stat. */
   observed: string;
+  /**
+   * When the operator last pressed a key that answers a Claude dialog. Claude runs no
+   * hook when a permission prompt is refused (Esc or "No"), so the report it made when
+   * the prompt opened is set aside by the keystroke that closed it instead.
+   */
+  answeredAt: number;
 };
 
 function validateCwd(cwd: string): string {
@@ -228,7 +234,12 @@ export class SessionManager {
     } catch { /* A missing display sample leaves the launch and user titles available. */ }
     const generated = session.managed ? `${session.managed.source} · ${session.managed.taskId}` : `${path.basename(session.cwd)} · ${session.agent}`;
     const explicit = session.hasLaunchLabel ?? (session.label !== generated);
-    return { ...session, ...fields, titles: {
+    let attention: Session["attention"];
+    if (session.status === "running") {
+      const open = readAttention(attentionFile(this.#dir, session.id));
+      if (open && open.since > runtime.answeredAt) attention = open;
+    }
+    return { ...session, ...fields, ...(attention && { attention }), titles: {
       user: session.customTitle ?? null, harness: fields.title ?? null, external: explicit ? session.label : null,
     } };
   }
@@ -310,6 +321,9 @@ export class SessionManager {
       try {
         const file = prepareObserver(this.#dir, id);
         env.SWITCHBOARD_TITLE_FILE = file;
+        const attention = attentionFile(this.#dir, id);
+        fs.rmSync(attention, { force: true });
+        env.SWITCHBOARD_ATTENTION_FILE = attention;
         // Task launches carry their own validated flags; configureMcp adds the observer there.
         if (opts.taskMcp) { /* configureMcp */ }
         else if (harness === "codex") {
@@ -329,7 +343,7 @@ export class SessionManager {
         else if (harness === "pi") args.push("--extension", piTitleExtension());
         else {
           const settings = file.replace(/\.json$/, ".settings.json");
-          fs.writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [claudeTitleHook()] }] } }), { mode: 0o600 });
+          fs.writeFileSync(settings, JSON.stringify({ hooks: mergeHooks({ SessionStart: [{ hooks: [claudeTitleHook()] }] }, claudeAttentionHooks()) }), { mode: 0o600 });
           args.push("--settings", settings);
         }
       } catch (err) {
@@ -384,6 +398,7 @@ export class SessionManager {
       exitWaiters: new Set(),
       display: null,
       observed: "",
+      answeredAt: 0,
     };
     this.#sessions.set(id, runtime);
     if (session.status === "exited") this.recordExit?.(session);
@@ -412,7 +427,7 @@ export class SessionManager {
       this.backend.save?.(session);
       this.deliveries.close(id);
       // The conversation's title stays in the map; only this PTY's report files go.
-      for (const f of [observerFile(this.#dir, id), observerFile(this.#dir, id).replace(/\.json$/, ".settings.json")])
+      for (const f of [observerFile(this.#dir, id), observerFile(this.#dir, id).replace(/\.json$/, ".settings.json"), attentionFile(this.#dir, id)])
         fs.rmSync(f, { force: true });
       this.recordExit?.(session);
       for (const sub of runtime.subscribers) {
@@ -432,6 +447,9 @@ export class SessionManager {
   write(id: string, data: string): void {
     const runtime = this.#require(id);
     if (runtime.session.status !== "running") return;
+    // Enter, a lone Esc or a number key closes a Claude dialog; arrows and typing do not.
+    if (runtime.session.conversation?.harness === "claude" && (data.includes("\r") || data === "\x1b" || /^[1-9]$/.test(data)))
+      runtime.answeredAt = Date.now();
     runtime.pty.write(data);
   }
 

@@ -23,7 +23,7 @@ import { useClaim } from "./state/useClaim.ts";
 import { useFleet } from "./state/useFleet.ts";
 import type { HostEntry } from "./types.ts";
 
-/** Relative timestamps and the idle indicator need to re-render on their own. */
+/** Relative "last seen" timestamps need to re-render on their own. */
 function useNow(intervalMs = 1000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

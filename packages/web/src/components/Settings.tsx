@@ -5,7 +5,7 @@ import type { AgentsConfigResponse, HostEntry, HostState } from "../types.ts";
 import { AgentsEditor } from "./AgentsEditor.tsx";
 import { TaskSettings } from "./TaskSettings.tsx";
 import { HostSetup } from "./HostSetup.tsx";
-import { relativeTime } from "./StatusDot.tsx";
+import { relativeTime } from "../state/relativeTime.ts";
 
 export function Settings({
   states,

@@ -9,6 +9,7 @@ import http from "node:http";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { WebSocketServer } from "ws";
+import { attentionTracker } from "./attention.mjs";
 
 const observeOnly = process.argv[2] === "--observe-only";
 const sessionMode = process.argv[2] === "--session";
@@ -26,6 +27,14 @@ for (let i = 0; i < flags.length; i += 2) {
   if (flags[i] === "-c") options.push("-c", flags[i+1]);
   if (flags[i] === "--profile") options.push("-c", "profile="+JSON.stringify(flags[i+1]));
 }
+// Server requests the TUI shows the operator and waits on. Dynamic tool calls and auth
+// refreshes are answered by the client itself, so they are not listed.
+const ASKS = {
+  "item/commandExecution/requestApproval":"approval", "item/fileChange/requestApproval":"approval",
+  "item/permissions/requestApproval":"approval", "execCommandApproval":"approval", "applyPatchApproval":"approval",
+  "item/tool/requestUserInput":"question", "mcpServer/elicitation/request":"question",
+};
+const attention = attentionTracker();
 const listener = http.createServer();
 const ws = new WebSocketServer({server:listener, path:"/rpc", maxPayload:128*1024*1024});
 let server, tui, retiring = false;
@@ -43,6 +52,7 @@ ws.on("connection", client => {
   server = spawn(binary, ["app-server", "--stdio", ...options], {stdio:["pipe","pipe","inherit"]});
   let startId, thread, busy = false, pending, outcome, polling = false, turnReport;
   const selections = new Map();
+  const asking = new Map(); // request id -> thread id
   let selectedThread;
   const ready = () => thread && !busy && !retiring && client.readyState === 1;
   const send = frame => server.stdin.write(JSON.stringify(frame)+"\n");
@@ -55,6 +65,7 @@ ws.on("connection", client => {
       else startId = frame.id;
     }
     if (frame.method === "turn/start") busy = true;
+    if (!frame.method && asking.has(frame.id)) { asking.delete(frame.id); attention.close(String(frame.id)); }
     send(frame);
   });
   createInterface({input:server.stdout}).on("line", line => {
@@ -86,6 +97,18 @@ ws.on("connection", client => {
       return;
     }
     const p = frame.params;
+    if (typeof frame.method === "string" && Object.hasOwn(ASKS, frame.method) && frame.id !== undefined) {
+      asking.set(frame.id, p?.threadId);
+      attention.open(String(frame.id), ASKS[frame.method]);
+    }
+    if (frame.method === "serverRequest/resolved" && asking.has(p?.requestId)) {
+      asking.delete(p.requestId);
+      attention.close(String(p.requestId));
+    }
+    if (frame.method === "turn/completed") {
+      // An interrupted turn takes its open prompts with it.
+      for (const [id, owner] of asking) if (owner === p?.threadId) { asking.delete(id); attention.close(String(id)); }
+    }
     if (p?.threadId === thread && thread) {
       if (frame.method === "turn/started") {
         busy = true;
@@ -101,7 +124,7 @@ ws.on("connection", client => {
     }
     if (client.readyState === 1) client.send(line);
   });
-  server.on("exit", () => client.close());
+  server.on("exit", () => { attention.closeWhere(() => true); client.close(); });
   server.stdin.on("error", () => client.close());
   if (observeOnly) {
     client.on("close", () => server.kill());
