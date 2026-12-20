@@ -25,7 +25,25 @@ def main():
 
     pending = root / "claude-claim.json"
     confirmed = root / "claude-confirmed.json"
-    if event["hook_event_name"] == "PostToolUse":
+    stalled = root / "claude-stalled"
+    name = event["hook_event_name"]
+    if name == "StopFailure":
+        # The turn ended on an API error after Claude Code's own retries; the process stays idle.
+        message = event.get("last_assistant_message") or event.get("error_details") or event.get("error") or ""
+        try:
+            client.post("turn", {"stopReason": "error", "message": str(message)})
+            stalled.touch()
+        except OSError:
+            pass
+    elif name in ("UserPromptSubmit", "Stop") and stalled.exists():
+        try:
+            client.post("turn", {"stopReason": None})
+            stalled.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if name == "UserPromptSubmit":
+        return
+    if name == "PostToolUse":
         if event.get("tool_name") != "mcp__switchboard__receive_followup" or not pending.exists():
             return
         item = json.loads(pending.read_text())

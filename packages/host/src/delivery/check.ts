@@ -28,6 +28,8 @@ export async function runDeliveryCheck(opts: {
   agentEnv: NodeJS.ProcessEnv;
   versions: DeliveryVersions;
   timeoutMs?: number;
+  /** Check stall reporting instead: the delivered turn fails, and nothing is recorded. */
+  stall?: boolean;
 }): Promise<CheckResult> {
   const version = parseVersion(harnessVersion(opts.executable));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "switchboard-check-"));
@@ -35,7 +37,7 @@ export async function runDeliveryCheck(opts: {
   try {
     // Only PATH comes from the agent environment; HOME and every harness home are private.
     outcome = await CHECKS[opts.adapter]({
-      dir, executable: opts.executable, timeoutMs: opts.timeoutMs ?? 90_000,
+      dir, executable: opts.executable, timeoutMs: opts.timeoutMs ?? 90_000, stall: opts.stall,
       env: { PATH: opts.agentEnv.PATH ?? "", HOME: dir, LANG: opts.agentEnv.LANG ?? "C.UTF-8" },
     });
   } catch (err) {
@@ -43,7 +45,7 @@ export async function runDeliveryCheck(opts: {
   } finally {
     removeTree(dir);
   }
-  if (version) opts.versions.record(opts.adapter, version, { passed: outcome.passed, at: Date.now(), detail: outcome.detail });
+  if (version && !opts.stall) opts.versions.record(opts.adapter, version, { passed: outcome.passed, at: Date.now(), detail: outcome.detail });
   return { ...outcome, adapter: opts.adapter, version };
 }
 

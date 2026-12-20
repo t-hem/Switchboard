@@ -67,7 +67,7 @@ Ways to see and act on the status:
 - **Daemon log**: at startup, every ten minutes, and after each check, the daemon logs a line when an agent's status changes, for example: `[delivery] codex: 0.177.4 is unverified for codex-v1 (verified: 0.174.0); follow-up delivery is off. Check: POST /delivery-checks/codex`.
 - **Web client**: a banner lists agents whose delivery is off, with a button that runs the check.
 - **`POST /delivery-checks/{agent}`** (host token): starts a check and returns `202` with a run ID. Only one check runs at a time, and a second request returns `409`. **`GET /delivery-checks`** lists recent runs, and the result also appears in `/health`.
-- **CLI**: `npm run check:delivery -w @switchboard/host` lists the status. Pass agent names, or `--unverified`, to run checks and record them. The exit status is non-zero if any check fails.
+- **CLI**: `npm run check:delivery -w @switchboard/host` lists the status. Pass agent names, or `--unverified`, to run checks and record them. The exit status is non-zero if any check fails. Add `--stall` to check instead that a model turn the fixture rejects is reported as a stalled task. Stall checks are not recorded and do not gate delivery; run them after a harness upgrade.
 
 #### Monitoring harness updates
 

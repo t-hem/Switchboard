@@ -61,7 +61,8 @@ export function configureMcp(
       const wake = { hooks:[{ ...command, asyncRewake:true, timeout:604800 }] };
       flags.push("--session-id", id, "--settings", write("delivery.json", JSON.stringify({
         hooks:{
-          SessionStart:[wake, ...title], Stop:[wake],
+          // StopFailure replaces Stop on an API error: it reports the stall and keeps follow-ups deliverable.
+          SessionStart:[wake, ...title], Stop:[wake], StopFailure:[wake], UserPromptSubmit:[{hooks:[command]}],
           PostToolUse:[{matcher:"mcp__switchboard__receive_followup",hooks:[command]}]
         }
       })), "--allowedTools", "mcp__switchboard__receive_followup");

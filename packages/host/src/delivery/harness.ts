@@ -6,6 +6,8 @@ import type { DeliveryFixture } from "./fixture.js";
 export type CheckContext = {
   /** A private, empty directory the check may use and the caller removes. */
   dir: string;
+  /** Reject the delivered turn and pass only if the adapter reports the stall. */
+  stall?: boolean;
   /** The installed harness executable being checked. */
   executable: string;
   /** The agent environment (PATH etc.) a real launch would get. */
@@ -32,6 +34,7 @@ export async function runInPrivateTmux(
   fixture: DeliveryFixture,
   launch: { argv: string[]; env: Record<string, string> },
 ): Promise<CheckOutcome> {
+  fixture.stall = !!ctx.stall;
   const socket = path.join(ctx.dir, "tmux.sock");
   const tmux = (...args: string[]) => execFileSync("tmux", ["-S", socket, "-f", "/dev/null", ...args], { encoding: "utf8", timeout: 5000 });
   const env = Object.entries({ ...launch.env, TERM: "xterm-256color" }).map(([k, v]) => `${k}=${v}`);
@@ -45,7 +48,7 @@ export async function runInPrivateTmux(
     while (Date.now() < until && !fixture.passed && !dead()) await sleep(250);
     // An acknowledgement can trail the model request by a poll interval.
     if (!fixture.passed && fixture.markerSeen) await sleep(3000);
-    const detail = `claims=${fixture.claims} modelRequests=${fixture.modelRequests} markerSeen=${fixture.markerSeen} ack=${JSON.stringify(fixture.ack?.outcome ?? null)} retired=${fixture.retired}${dead() ? " paneExited" : ""}`;
+    const detail = `claims=${fixture.claims} modelRequests=${fixture.modelRequests} markerSeen=${fixture.markerSeen} ack=${JSON.stringify(fixture.ack?.outcome ?? null)} retired=${fixture.retired} turns=${JSON.stringify(fixture.turns)}${dead() ? " paneExited" : ""}`;
     return fixture.passed ? { passed: true, detail } : { passed: false, detail, screen: screen().replace(/\n+$/, "") };
   } finally {
     try { tmux("kill-server"); } catch { /* already gone */ }

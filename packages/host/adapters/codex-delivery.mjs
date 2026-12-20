@@ -41,7 +41,7 @@ async function post(op, body) {
 ws.on("connection", client => {
   if (server) return client.close();
   server = spawn(binary, ["app-server", "--stdio", ...options], {stdio:["pipe","pipe","inherit"]});
-  let startId, thread, busy = false, pending, outcome, polling = false;
+  let startId, thread, busy = false, pending, outcome, polling = false, turnReport;
   const selections = new Map();
   let selectedThread;
   const ready = () => thread && !busy && !retiring && client.readyState === 1;
@@ -87,8 +87,15 @@ ws.on("connection", client => {
     }
     const p = frame.params;
     if (p?.threadId === thread && thread) {
-      if (frame.method === "turn/started") busy = true;
-      if (frame.method === "turn/completed") busy = false;
+      if (frame.method === "turn/started") {
+        busy = true;
+        if (turnReport?.stopReason || turnReport === null) turnReport = {stopReason:null};
+      }
+      if (frame.method === "turn/completed") {
+        busy = false;
+        // A failed turn is final; one Codex will retry arrives as an "error" notification instead.
+        if (p.turn?.status === "failed") turnReport = {stopReason:"error", message:String(p.turn.error?.message ?? "")};
+      }
       if (pending && frame.method === "item/completed" && p.item?.type === "userMessage"
           && p.item.clientId === pending.id) outcome = "delivered";
     }
@@ -104,6 +111,11 @@ ws.on("connection", client => {
     if (polling) return;
     polling = true;
     try {
+      if (turnReport) {
+        await post("turn", turnReport);
+        // null records that a stall was reported, so the next turn start clears it.
+        turnReport = turnReport.stopReason ? null : undefined;
+      }
       if (pending && outcome) {
         await post("ack", {id:pending.id,receipt:pending.receipt,outcome});
         pending = outcome = undefined;

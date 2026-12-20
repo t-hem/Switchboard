@@ -21,6 +21,10 @@ export class DeliveryFixture {
   retired = false;
   modelRequests = 0;
   markerSeen = false;
+  /** Stall mode: the model rejects the delivered turn, and the adapter must report it. */
+  stall = false;
+  readonly stallMessage = "Switchboard stall check: rejected on purpose";
+  turns: Record<string, unknown>[] = [];
   #server: http.Server | null = null;
   #origin = "";
 
@@ -29,7 +33,10 @@ export class DeliveryFixture {
   }
 
   get origin(): string { return this.#origin; }
-  get passed(): boolean { return this.markerSeen && this.ack?.outcome === "delivered"; }
+  get passed(): boolean {
+    if (this.stall) return this.turns.some(t => t.stopReason === "error" && String(t.message).includes(this.stallMessage));
+    return this.markerSeen && this.ack?.outcome === "delivered";
+  }
 
   async start(): Promise<string> {
     this.#server = http.createServer((req, res) => {
@@ -66,6 +73,7 @@ export class DeliveryFixture {
       }
       if (op === "ack") { this.ack = json; return void res.writeHead(204).end(); }
       if (op === "retire") { this.retired = true; return void res.writeHead(204).end(); }
+      if (op === "turn") { this.turns.push(json); return void res.writeHead(204).end(); }
       return void res.writeHead(404).end();
     }
     if (url.startsWith("/task-mcp/")) {
@@ -74,6 +82,11 @@ export class DeliveryFixture {
     }
     if (body.includes(this.marker)) this.markerSeen = true;
     this.modelRequests++;
+    if (this.stall && this.markerSeen) {
+      // A 400 is final for every harness, so no retry budget delays the report.
+      res.writeHead(400, { "content-type": "application/json" });
+      return void res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: this.stallMessage } }));
+    }
     if (!this.model(url, body, res)) res.writeHead(404).end();
   }
 

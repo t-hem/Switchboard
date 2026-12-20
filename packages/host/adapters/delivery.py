@@ -21,6 +21,9 @@ class Deliveries:
         self.pending = None
         self.outcome = None
         self.retired = False
+        # A failed turn leaves the harness idle with its process alive; report it as a stall.
+        self.turn = None
+        self.stalled = False
 
     def post(self, operation, body):
         request = Request(self.origin + self.path + operation,
@@ -29,6 +32,24 @@ class Deliveries:
                               "Authorization": "Bearer " + self.token})
         with self.http.open(request, timeout=4) as response:
             return json.load(response) if response.status == 200 else None
+
+    def report(self, failed, message=None):
+        with self.lock:
+            if failed:
+                self.turn = {"stopReason": "error", "message": message or ""}
+            elif self.stalled or (self.turn and self.turn["stopReason"]):
+                self.turn = {"stopReason": None}
+
+    def send_turn(self):
+        with self.lock:
+            turn = self.turn
+        if not turn:
+            return
+        self.post("turn", turn)
+        with self.lock:
+            if self.turn is turn:
+                self.turn = None
+            self.stalled = bool(turn["stopReason"])
 
     def confirm(self, delivery_id, outcome="delivered"):
         with self.lock:
@@ -39,6 +60,7 @@ class Deliveries:
         while True:
             threading.Event().wait(1)
             try:
+                self.send_turn()
                 with self.lock:
                     pending, outcome = self.pending, self.outcome
                 if pending and outcome:

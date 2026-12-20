@@ -88,7 +88,15 @@ def relay(server_args, observe_only, session_mode=False):
             if target and (not session or session_mode):
                 session = target  # an operator PTY delivers to the conversation on screen
         params = message.get("params", {})
-        if deliveries and message.get("method") == "history/entryAdded" and params.get("sessionId") == session:
+        method = message.get("method")
+        if deliveries and session and method in ("turn/started", "turn/completed"):
+            turn = params.get("turn") or {}
+            if (turn.get("sessionId") or params.get("sessionId")) == session:
+                if method == "turn/started":
+                    deliveries.report(False)
+                elif turn.get("status") == "failed":
+                    deliveries.report(True, (turn.get("error") or {}).get("message"))
+        if deliveries and method == "history/entryAdded" and params.get("sessionId") == session:
             entry = params.get("entry", {})
             if entry.get("role") == "user":
                 deliveries.confirm(entry.get("id"))
