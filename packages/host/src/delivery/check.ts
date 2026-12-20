@@ -43,14 +43,19 @@ export async function runDeliveryCheck(opts: {
   } catch (err) {
     outcome = { passed: false, detail: `check error: ${err instanceof Error ? err.message : String(err)}` };
   } finally {
-    removeTree(dir);
+    // Cleanup never decides the result: a directory that will not go is logged and left.
+    const left = await removeTree(dir);
+    if (left) console.log(`[delivery] check directory ${dir} not removed: ${left}`);
   }
   if (version && !opts.stall) opts.versions.record(opts.adapter, version, { passed: outcome.passed, at: Date.now(), detail: outcome.detail });
   return { ...outcome, adapter: opts.adapter, version };
 }
 
-/** Harnesses leave read-only directories behind (Vibe's plugin cache); make them writable first. */
-function removeTree(dir: string): void {
+/**
+ * Harnesses leave read-only directories behind (Vibe's plugin cache); make them writable
+ * first. Retried, since a late write can still land; returns the last error, if any.
+ */
+async function removeTree(dir: string): Promise<string | null> {
   const writable = (p: string) => {
     try {
       const st = fs.lstatSync(p);
@@ -59,6 +64,16 @@ function removeTree(dir: string): void {
       for (const name of fs.readdirSync(p)) writable(path.join(p, name));
     } catch { /* best effort */ }
   };
-  writable(dir);
-  fs.rmSync(dir, { recursive: true, force: true });
+  let error = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 500));
+    try {
+      writable(dir);
+      fs.rmSync(dir, { recursive: true, force: true });
+      return null;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return error;
 }

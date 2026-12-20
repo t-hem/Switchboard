@@ -17,15 +17,18 @@ export type CheckRun = {
 };
 
 /**
- * Runs delivery checks for the daemon (one at a time; each owns a private tmux server
- * and a model fixture) and reports version drift in the log, where an operator or a
+ * Runs delivery checks for the daemon and reports version drift in the log, where an operator or a
  * log monitor can see it:
  *
  *   [delivery] codex: codex-cli 0.177.4 is unverified for codex-v1 (verified: 0.174.0); follow-up delivery is off. Check: POST /delivery-checks/codex
+ *
+ * Checks run in parallel: each owns a private directory, tmux server and model fixture.
+ * Only the same harness binary is not checked twice at once, since both runs would
+ * record a result for the same version.
  */
 export class DeliveryCheckRunner {
   readonly #runs: CheckRun[] = [];
-  #running = false;
+  readonly #running = new Set<string>();
   readonly #lastLogged = new Map<string, string>();
 
   constructor(private readonly registry: AgentRegistry, private readonly versions: DeliveryVersions) {}
@@ -45,8 +48,9 @@ export class DeliveryCheckRunner {
   start(agent: string): CheckRun | { error: string; status: number } {
     const found = this.#status(agent);
     if ("error" in found) return found;
-    if (this.#running) return { error: "a delivery check is already running", status: 409 };
-    this.#running = true;
+    const lock = `${found.harnessStatus.adapter}\u0000${found.executable}`;
+    if (this.#running.has(lock)) return { error: `a delivery check of ${agent} is already running`, status: 409 };
+    this.#running.add(lock);
     const run: CheckRun = { id: randomUUID(), agent, adapter: found.harnessStatus.adapter, version: found.harnessStatus.version, state: "running", startedAt: Date.now() };
     this.#runs.push(run);
     if (this.#runs.length > 20) this.#runs.shift();
@@ -58,8 +62,12 @@ export class DeliveryCheckRunner {
         console.log(`[delivery] check ${run.state}: ${agent} ${run.version} ${run.adapter} (${result.detail})`);
         if (!result.passed && result.screen) console.log(`[delivery] final screen:\n${result.screen.split("\n").filter((l) => l.trim()).slice(-15).join("\n")}`);
       })
-      .catch((err: unknown) => { run.state = "failed"; run.detail = String(err); })
-      .finally(() => { run.finishedAt = Date.now(); this.#running = false; this.watch(); });
+      .catch((err: unknown) => {
+        run.state = "failed";
+        run.detail = `check error: ${err instanceof Error ? err.message : String(err)}`;
+        console.log(`[delivery] check failed: ${agent} ${run.version} ${run.adapter} (${run.detail})`);
+      })
+      .finally(() => { run.finishedAt = Date.now(); this.#running.delete(lock); this.watch(); });
     return run;
   }
 

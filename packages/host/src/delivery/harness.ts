@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 
 import type { DeliveryFixture } from "./fixture.js";
@@ -51,6 +51,27 @@ export async function runInPrivateTmux(
     const detail = `claims=${fixture.claims} modelRequests=${fixture.modelRequests} markerSeen=${fixture.markerSeen} ack=${JSON.stringify(fixture.ack?.outcome ?? null)} retired=${fixture.retired} turns=${JSON.stringify(fixture.turns)}${dead() ? " paneExited" : ""}`;
     return fixture.passed ? { passed: true, detail } : { passed: false, detail, screen: screen().replace(/\n+$/, "") };
   } finally {
+    // The pane's process leads its own session; everything the harness started stays in it.
+    let sid = 0;
+    try { sid = Number(tmux("display", "-p", "-t", "check", "#{pane_pid}").trim()); } catch { /* pane gone */ }
     try { tmux("kill-server"); } catch { /* already gone */ }
+    if (sid > 0) await settle(sid);
   }
+}
+
+const alive = (sid: number) => spawnSync("pgrep", ["-s", String(sid)], { stdio: "ignore" }).status === 0;
+
+/**
+ * Wait for every process of the check's session to exit. Stopping tmux only signals
+ * them, and a harness writes its config as it shuts down (Claude rewrote .claude.json
+ * mid-cleanup once), so deleting the check directory straight away races that write.
+ * Stragglers are this check's own processes, so they are killed after a grace period:
+ * Linux does not reuse a PID while it still names a live session, so a session that
+ * pgrep still finds is this one.
+ */
+async function settle(sid: number): Promise<void> {
+  for (let waited = 0; alive(sid) && waited < 5000; waited += 100) await sleep(100);
+  if (!alive(sid)) return;
+  spawnSync("pkill", ["-KILL", "-s", String(sid)], { stdio: "ignore" });
+  for (let waited = 0; alive(sid) && waited < 2000; waited += 100) await sleep(100);
 }

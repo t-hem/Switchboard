@@ -37,11 +37,26 @@ export function DeliveryBanner({ states, onDone }: { states: HostState[]; onDone
     onDone();
   };
 
+  const isRunning = (host: string, agent: string) => {
+    const r = runs[key(host, agent)];
+    return !!r && "state" in r && r.state === "running";
+  };
+  const idle = off.filter(({ state, agent }) => !isRunning(state.entry.id, agent.name));
+
   return (
     <div className="border-b border-neutral-800 bg-neutral-900/60 px-4 py-2 text-sm">
+      {off.length > 1 && (
+        <button
+          className="mb-1 text-neutral-400 underline hover:text-neutral-200 disabled:opacity-50"
+          disabled={idle.length === 0}
+          onClick={() => { for (const { state, agent } of idle) void run(state, agent.name); }}
+        >
+          {idle.length === 0 ? "checking all…" : `check all (${idle.length})`}
+        </button>
+      )}
       {off.map(({ state, agent, delivery }) => {
         const r = runs[key(state.entry.id, agent.name)];
-        const running = r && "state" in r && r.state === "running";
+        const running = isRunning(state.entry.id, agent.name);
         return (
           <div key={key(state.entry.id, agent.name)} className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-amber-400">Follow-up delivery off</span>
@@ -52,7 +67,9 @@ export function DeliveryBanner({ states, onDone }: { states: HostState[]; onDone
             <span className="text-neutral-500">(verified: {delivery.verifiedVersions.join(", ")})</span>
             {r && "error" in r && <span className="text-red-400">{r.error}</span>}
             {r && "state" in r && r.state !== "running" && (
-              <span className={r.state === "passed" ? "text-emerald-400" : "text-red-400"}>check {r.state}</span>
+              <span className={r.state === "passed" ? "text-emerald-400" : "text-red-400"} title={r.detail}>
+                check {r.state}{r.state === "failed" && r.detail ? `: ${r.detail}` : ""}
+              </span>
             )}
             <button
               className="text-neutral-400 underline hover:text-neutral-200 disabled:opacity-50"
