@@ -14,6 +14,9 @@ export type PiDeliveryApi = {
       message: { role: string; customType?: string; details?: { deliveryId?: string } };
     }) => void,
   ): void;
+  on(event: "agent_start", fn: () => void): void;
+  on(event: "agent_end", fn: (event: { messages: { role: string; stopReason?: string; errorMessage?: string }[] }) => void): void;
+  on(event: "agent_settled", fn: (event: { aborted: boolean }) => void): void;
   sendMessage(
     message: { customType: string; content: string; details: { deliveryId: string }; display: boolean },
     options: { triggerTurn: true; deliverAs: "steer" | "followUp" },
@@ -27,6 +30,10 @@ export function registerPiDelivery(pi: PiDeliveryApi, origin: string, token: str
     timer: NodeJS.Timeout | undefined;
   const pending = new Map<string, string>(),
     receipts: Receipt[] = [];
+  // A settled run that ended on a model error leaves Pi idle at its prompt with the process alive.
+  let failure: { stopReason: string; message?: string } | undefined,
+    stalled = false,
+    turn: { stopReason: string | null; message?: string } | undefined;
   async function post(route: string, body: unknown) {
     return fetch(new URL("/task-delivery/" + route, origin), {
       method: "POST",
@@ -41,6 +48,11 @@ export function registerPiDelivery(pi: PiDeliveryApi, origin: string, token: str
     if (polling || !context) return;
     polling = true;
     try {
+      if (turn) {
+        const response = await post("turn", turn);
+        if (!response.ok && response.status < 400) return;
+        turn = undefined;
+      }
       while (receipts.length) {
         const response = await post("ack", receipts[0]);
         if (!response.ok && response.status !== 409) return;
@@ -76,6 +88,25 @@ export function registerPiDelivery(pi: PiDeliveryApi, origin: string, token: str
     if (event.reason !== "startup") return;
     context = ctx;
     timer = setInterval(() => void tick(), interval).unref();
+  });
+  pi.on("agent_start", () => {
+    failure = undefined;
+    if (stalled) {
+      stalled = false;
+      turn = { stopReason: null };
+      void tick();
+    }
+  });
+  pi.on("agent_end", ({ messages }) => {
+    const last = messages.filter((m) => m.role === "assistant").at(-1);
+    failure = last?.stopReason === "error" ? { stopReason: "error", message: last.errorMessage } : undefined;
+  });
+  pi.on("agent_settled", ({ aborted }) => {
+    // Settled means no automatic retry, compaction or queued continuation will follow.
+    if (aborted || !failure) return;
+    stalled = true;
+    turn = failure;
+    void tick();
   });
   pi.on("ui_prompt_start", () => {
     prompts++;

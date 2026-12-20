@@ -208,3 +208,86 @@ test("Pi rechecks readiness after claim and steers only explicitly interruptible
     await fixture.close();
   }
 });
+
+test("a harness stall reports stalled with its reason until the next run starts", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sw-stall-")),
+    store = new TaskStore(path.join(dir, "tasks.sqlite")),
+    app = Fastify();
+  let key = "", token = "";
+  const cfg: TaskLaunch = {
+    hosts: { worker: { url: "http://localhost", token: "host" } },
+    mcpBaseUrl: "http://localhost",
+    applications: { jobs: { defaultProfile: "p", profiles: { p: [{ host: "worker", agent: "pi", cwd: dir, workspace: "w" }] } } },
+  };
+  try {
+    store.deliveries.registerAdapter(app, cfg);
+    await registerTaskIntake(app, "shared", store, cfg);
+    const { id } = store.accept("jobs", { version: 1, instructions: "test", deduplication_key: "k1" });
+    await store.dispatcher(cfg, async (_host, route, data) => {
+      if (route === "/health")
+        return { taskMcpVersion: 1, piDeliveryVersion: 1, agents: [{ name: "pi", promptHarness: "pi", available: true }], sessionBackend: "tmux" };
+      if (data) ({ idempotencyKey: key, taskMcp: { token } } = data as { idempotencyKey: string; taskMcp: Binding });
+      return { id: "pty", status: "running", idempotencyKey: key };
+    }).launch(id);
+    const caller = { authorization: "Bearer shared", "x-switchboard-source": "jobs" };
+    const read = async () => (await app.inject({ method: "GET", url: "/tasks/" + id, headers: caller })).json();
+    const receipt = async () => (await app.inject({ method: "GET", url: "/task-receipts/k1", headers: caller })).json();
+    const turn = (payload: Record<string, unknown>) =>
+      app.inject({ method: "POST", url: "/task-delivery/turn", headers: { authorization: "Bearer " + token }, payload });
+    assert.equal((await read()).status, "running");
+    assert.equal((await read()).stall, null);
+    assert.equal((await turn({ stopReason: 7 })).statusCode, 400);
+    assert.equal((await turn({ stopReason: "error", message: "Upstream error: please try again" })).statusCode, 204);
+    const stalled = await read();
+    assert.equal(stalled.status, "stalled");
+    assert.equal(stalled.stall.stopReason, "error");
+    assert.equal(stalled.stall.message, "Upstream error: please try again");
+    assert.match(stalled.events.at(-1).kind, /^Harness stalled \(error\): Upstream error/);
+    assert.equal((await receipt()).status, "stalled");
+    assert.equal(store.operator.detail(id)!.status, "stalled");
+    assert.equal((await turn({ stopReason: null })).statusCode, 204);
+    assert.equal((await read()).status, "running");
+    assert.equal((await receipt()).status, "running");
+  } finally {
+    await app.close();
+    store.close();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("Pi reports a settled model error once, and clears it when the next run starts", async () => {
+  const { registerPiDelivery } = await import("../src/tasks/pi-delivery.js");
+  const { EventEmitter } = await import("node:events");
+  const { setTimeout: delay } = await import("node:timers/promises");
+  const events = new EventEmitter(), fixture = Fastify(), turns: unknown[] = [];
+  fixture.post("/task-delivery/turn", async (req, reply) => { turns.push(req.body); return reply.code(204).send(); });
+  fixture.post("/task-delivery/claim", async (_req, reply) => reply.code(204).send());
+  const error = { role: "assistant", stopReason: "error", errorMessage: "Upstream error" };
+  try {
+    const url = await fixture.listen({ port: 0, host: "127.0.0.1" });
+    registerPiDelivery({ on: events.on.bind(events), sendMessage: () => undefined }, url, "fixture", 10);
+    events.emit("session_start", { reason: "startup" }, { isIdle: () => true, hasPendingMessages: () => false, ui: { getEditorText: () => "" } });
+    // Pi retried on its own: the error never settled.
+    events.emit("agent_start");
+    events.emit("agent_end", { messages: [error] });
+    events.emit("agent_start");
+    events.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+    events.emit("agent_settled", { aborted: false });
+    // An Escape abort is the operator's choice, not a stall.
+    events.emit("agent_start");
+    events.emit("agent_end", { messages: [error] });
+    events.emit("agent_settled", { aborted: true });
+    await delay(50);
+    assert.deepEqual(turns, []);
+    events.emit("agent_start");
+    events.emit("agent_end", { messages: [error] });
+    events.emit("agent_settled", { aborted: false });
+    await delay(50);
+    events.emit("agent_start");
+    await delay(50);
+    assert.deepEqual(turns, [{ stopReason: "error", message: "Upstream error" }, { stopReason: null }]);
+  } finally {
+    events.emit("session_shutdown", { reason: "quit" });
+    await fixture.close();
+  }
+});

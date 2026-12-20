@@ -1,6 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TaskLaunch } from "./routing.js";
 
+/**
+ * A running task whose latest attempt reported a harness stop is shown as "stalled".
+ * The stored status stays "running": follow-up deliveries and recovery still apply.
+ */
+export function reportedStatus(table: string) {
+  return `CASE WHEN ${table}.status='running' AND EXISTS(SELECT 1 FROM attempt_stalls s WHERE s.attempt=
+    (SELECT id FROM task_attempts WHERE task_id=${table}.id ORDER BY rowid DESC LIMIT 1)) THEN 'stalled' ELSE ${table}.status END`;
+}
+
+
 export class TaskOperator {
   constructor(private db: DatabaseSync) {
     db.exec("CREATE TABLE IF NOT EXISTS application_hosts(source TEXT PRIMARY KEY,host TEXT NOT NULL)");
@@ -39,7 +49,7 @@ export class TaskOperator {
   list(before: number, source?: string) {
     return this.db
       .prepare(
-        `SELECT rowid AS cursor,id,source,status,created_at AS createdAt,
+        `SELECT rowid AS cursor,id,source,${reportedStatus("tasks")} AS status,created_at AS createdAt,
       substr(coalesce(json_extract(request,'$.launch.label'),json_extract(request,'$.instructions')),1,160) AS title
       FROM tasks WHERE rowid<? AND (? IS NULL OR source=?) ORDER BY rowid DESC LIMIT 51`,
       )
@@ -56,7 +66,7 @@ export class TaskOperator {
   }
   detail(id: string) {
     const task = this.db
-      .prepare("SELECT id,source,status,created_at AS createdAt,result FROM tasks WHERE id=?")
+      .prepare(`SELECT id,source,${reportedStatus("tasks")} AS status,created_at AS createdAt,result FROM tasks WHERE id=?`)
       .get(id);
     if (!task) return null;
     return {

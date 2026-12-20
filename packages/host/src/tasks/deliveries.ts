@@ -20,6 +20,7 @@ export class Deliveries {
       interrupt INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT, receipt TEXT, created INTEGER NOT NULL,
       UNIQUE(caller,attempt,retry_key));
       CREATE INDEX IF NOT EXISTS deliveries_pending ON deliveries(attempt,state);
+      CREATE TABLE IF NOT EXISTS attempt_stalls(attempt TEXT PRIMARY KEY, stop_reason TEXT NOT NULL, message TEXT, at INTEGER NOT NULL);
       CREATE TRIGGER IF NOT EXISTS delivery_slot_released AFTER UPDATE OF expires ON launch_slots WHEN OLD.expires=-1 AND NEW.expires=0
       BEGIN UPDATE deliveries SET state='failed',reason='Session exited before delivery' WHERE task=NEW.task AND state='queued'; END;
       DROP TRIGGER IF EXISTS delivery_approval_decision;
@@ -113,7 +114,7 @@ export class Deliveries {
       .get(id, target.task, target.session, caller);
   }
   registerAdapter(app: FastifyInstance, config?: TaskLaunch) {
-    app.post("/task-delivery/:operation", { bodyLimit: 2048 }, async (req, reply) => {
+    app.post("/task-delivery/:operation", { bodyLimit: 4096 }, async (req, reply) => {
       const token = bearerToken(req.headers.authorization);
       if (req.headers.origin || !token) return reply.code(401).send({ error: "Invalid adapter credential" });
       const claimed = transaction(this.db, () => {
@@ -170,6 +171,21 @@ export class Deliveries {
               .run(receipt, row.id!);
             return { id: row.id, content: row.content, interrupt: !!row.interrupt, receipt };
           }
+          return;
+        }
+        if (operation === "turn") {
+          // The harness's agent run settled. A stop reason marks it stalled until the next run starts.
+          if (body.stopReason === null) {
+            this.db.prepare("DELETE FROM attempt_stalls WHERE attempt=?").run(attempt.id!);
+            return;
+          }
+          if (!validText(body.stopReason, 32) || (body.message !== undefined && typeof body.message !== "string"))
+            throw reject(400, "Invalid turn report");
+          if (attempt.status !== "running") return;
+          const message = typeof body.message === "string" && body.message.trim() ? body.message.slice(0, 1000) : null;
+          this.db.prepare("INSERT OR REPLACE INTO attempt_stalls VALUES(?,?,?,?)").run(attempt.id!, body.stopReason, message, Date.now());
+          this.db.prepare("INSERT INTO task_events SELECT task_id,?,? FROM task_attempts WHERE id=?")
+            .run(Date.now(), ("Harness stalled (" + body.stopReason + ")" + (message ? ": " + message : "")).slice(0, 300), attempt.id!);
           return;
         }
         if (operation !== "ack") throw reject(404, "Unknown operation");

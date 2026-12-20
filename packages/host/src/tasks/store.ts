@@ -1,4 +1,4 @@
-import {TaskOperator} from "./operator.js";
+import {TaskOperator, reportedStatus} from "./operator.js";
 import {Deliveries} from "./deliveries.js";
 import type { Relation } from "./workflow.js";
 import fs from "node:fs";
@@ -154,15 +154,22 @@ export class TaskStore {
   }
 
   receipt(source:string,key:string){
-    return this.db.prepare("SELECT id,status FROM tasks WHERE source=? AND coalesce(retry_key,json_extract(request,'$.deduplication_key'))=? ORDER BY rowid DESC LIMIT 1").get(source,key);
+    return this.db.prepare(`SELECT id,${reportedStatus("tasks")} AS status FROM tasks WHERE source=? AND coalesce(retry_key,json_extract(request,'$.deduplication_key'))=? ORDER BY rowid DESC LIMIT 1`).get(source,key);
+  }
+
+  /** The harness error that left a running task's latest attempt idle, if any. */
+  stall(id: string) {
+    return this.db.prepare(`SELECT s.stop_reason AS stopReason,s.message,s.at FROM attempt_stalls s
+      WHERE s.attempt=(SELECT id FROM task_attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1)`).get(id) ?? null;
   }
 
   lookup(source: string, id: string) {
     this.gate.expireReservations();
-    const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND source=?").get(id, source);
+    const row = this.db.prepare(`SELECT *,${reportedStatus("tasks")} AS reported FROM tasks WHERE id=? AND source=?`).get(id, source);
     if (!row) return null;
     return {
-      id, source, externalId: row.external_id ?? JSON.parse(String(row.request)).id ?? null, request: redactHeaders(JSON.parse(String(row.request))), status: row.status, createdAt: row.created_at,
+      id, source, externalId: row.external_id ?? JSON.parse(String(row.request)).id ?? null, request: redactHeaders(JSON.parse(String(row.request))), status: row.reported, createdAt: row.created_at,
+      stall: row.reported === "stalled" ? this.stall(id) : null,
       result: row.result === null ? null : JSON.parse(String(row.result)),
       parent: this.db.prepare("SELECT parent,attempt,kind FROM task_links WHERE task=?").get(id) ?? null,
       relatedTasks: this.db.prepare("SELECT task,kind FROM task_links WHERE parent=? ORDER BY rowid").all(id),
