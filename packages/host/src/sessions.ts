@@ -39,7 +39,23 @@ export type CreateOptions = {
   taskMcp?: import("./tasks/result-mcp.js").Binding;
   label?: string;
   idempotencyKey?: string;
+  /** Open this saved harness conversation instead of a new one (an operator session only). */
+  resume?: { conversationId: string };
 };
+
+const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
+/** Each harness's own interactive command for opening a saved conversation by its full ID. */
+export function resumeArgs(harness: ReturnType<typeof titleHarness>, conversationId: string): string[] {
+  if (!CONVERSATION_ID.test(conversationId))
+    throw new SessionError("conversationId must be the harness's full conversation ID", 400);
+  switch (harness) {
+    case "claude": return ["--resume", conversationId]; // never --fork-session
+    case "codex": return ["resume", conversationId];
+    case "vibe": return ["--resume", conversationId];
+    case "pi": return ["--session", conversationId]; // bare --resume opens a picker
+    default: throw new SessionError("This agent cannot resume a conversation", 400);
+  }
+}
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{1,200}$/;
 /** Validated so an arbitrary caller string never becomes unbounded persisted metadata. */
@@ -260,6 +276,21 @@ export class SessionManager {
     return null;
   }
 
+  /** A running PTY of `agent` already showing this conversation, if any. */
+  liveConversation(agent: string, conversationId: string): Session | null {
+    const executable = this.registry.executablePath(agent);
+    const harness = executable ? titleHarness(executable) : undefined;
+    if (!harness) return null;
+    for (const { session, handle } of this.backend.recover?.() ?? []) {
+      if (!this.#sessions.has(session.id)) this.#register(session, handle);
+    }
+    for (const runtime of this.#sessions.values()) {
+      const s = runtime.session;
+      if (s.status === "running" && s.agent === agent && s.conversation?.harness === harness && s.conversation.id === conversationId) return s;
+    }
+    return null;
+  }
+
   get count(): number {
     return this.#sessions.size;
   }
@@ -287,6 +318,19 @@ export class SessionManager {
       const existing = this.findByIdempotencyKey(idempotencyKey);
       if (existing) return existing;
     }
+    let resume: string[] = [];
+    if (opts.resume) {
+      if (opts.initialPrompt !== undefined || opts.taskMcp || opts.managed)
+        throw new SessionError("A resumed session takes no initial prompt or task binding", 400);
+      const harness = titleHarness(executable);
+      const base = [...resolvedAgent.args, ...(opts.extraArgs ?? [])];
+      // Like managed prompts, only startup options: a subcommand could change the CLI's mode.
+      if (base.length && !promptHarness(executable, base))
+        throw new SessionError("A resumed session takes only startup options", 400);
+      resume = resumeArgs(harness, opts.resume.conversationId);
+      const live = this.liveConversation(opts.agent, opts.resume.conversationId);
+      if (live) return live;
+    }
 
     const id = nanoid();
     const session: Session = {
@@ -304,9 +348,10 @@ export class SessionManager {
       createdAt: Date.now(),
       lastOutputAt: Date.now(),
       idempotencyKey,
+      ...(opts.resume && { resume: { conversationId: opts.resume.conversationId } }),
     };
 
-    const args = [...resolvedAgent.args, ...(opts.extraArgs ?? [])];
+    const args = [...resolvedAgent.args, ...(opts.extraArgs ?? []), ...resume];
     const env = { ...(this.registry.env as Record<string, string>) };
     const harness = titleHarness(executable);
     const usesRelay = harness === "codex" || harness === "vibe";
@@ -315,7 +360,7 @@ export class SessionManager {
         (args.length === 2 && args[0] === "--resume"));
     const observeRelay = usesRelay && this.backend.name === "tmux" &&
       (opts.taskMcp ? opts.taskMcp.delivery === `${harness}-v1` :
-        (vibeResume || promptHarness(executable, args) === harness) && this.#versions.forAgent(harness, executable)?.status === "verified");
+        (vibeResume || opts.resume !== undefined || promptHarness(executable, args) === harness) && this.#versions.forAgent(harness, executable)?.status === "verified");
     if (harness && (!usesRelay || observeRelay)) {
       // Cosmetic: a title observer that cannot be prepared must not block the launch.
       try {

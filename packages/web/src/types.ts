@@ -23,6 +23,8 @@ export type Session = {
   lastOutputAt: number;
   /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
   delivery?: "codex-v1" | "vibe-v1";
+  /** The saved conversation this PTY was launched to resume. */
+  resume?: { conversationId: string };
   backend?: "direct" | "tmux";
   recovery?: string;
   /** An approval or question the harness is waiting on the operator to answer. */

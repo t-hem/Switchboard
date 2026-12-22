@@ -10,6 +10,8 @@ export type Session = {
   label: string;
   hasLaunchLabel?: boolean;
   customTitle?: string;
+  /** The saved conversation this PTY was launched to resume; `conversation` reports what it opened. */
+  resume?: { conversationId: string };
   /** The harness conversation last reported in this PTY; keys the durable user-title map. */
   conversation?: { harness: "claude" | "pi" | "codex" | "vibe"; profile: string; id: string };
   /** Present on session list and detail responses from hosts with title-source support. */

@@ -83,6 +83,7 @@ type CreateSessionBody = {
   extraArgs?: unknown;
   idempotencyKey?: unknown;
   label?: unknown;
+  resume?: unknown;
 };
 
 type KillOrphansBody = { ids?: unknown; force?: unknown };
@@ -499,6 +500,18 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         void reply.code(200);
         return existing;
       }
+      let resume: { conversationId: string } | undefined;
+      if (body.resume !== undefined) {
+        if (!object(body.resume) || typeof body.resume.conversationId !== "string")
+          throw new SessionError("resume must be { conversationId }", 400);
+        resume = { conversationId: body.resume.conversationId };
+        // Reconnect rather than relaunch: a PTY already showing it is returned (200).
+        const live = deps.sessions.liveConversation(agent, resume.conversationId);
+        if (live) {
+          void reply.code(200);
+          return live;
+        }
+      }
       if (body.initialPrompt !== undefined || body.taskMcp !== undefined) {
         const def = deps.registry.resolved(agent);
         const extra = asStringArray(body.extraArgs);
@@ -538,6 +551,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         extraArgs: asStringArray(body.extraArgs),
         label: asString(body.label),
         idempotencyKey,
+        resume,
       });
       void reply.code(201);
       return session;
