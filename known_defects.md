@@ -51,3 +51,45 @@ reporting off on blur). Unverified either way.
 Confirm by: reproducing with the browser console and the daemon logs open —
 if `^d` appears, `term.onData` logged from the browser shows which events
 xterm produced; if nothing was sent, the bytes were synthesized elsewhere.
+
+## Vibe starts with `>|tmux 3.6` typed into its prompt
+
+**Seen 2026-12-21** on tom-ai-machine, when Relay's Keep active restored a Vibe
+session through `POST /sessions` (Vibe 3.2.7, tmux 3.6, no browser attached at
+launch). The text sat in Vibe's prompt box; it was never submitted, and the
+operator deleted it. It is not Relay-specific: a throwaway daemon reproduced it
+on every Vibe launch through `POST /sessions` with no browser attached, with
+`resume` and without (`{agent: "vibe", cwd, cols: 160, rows: 45}`). Whether
+launches from the web UI with a browser attached show it too is unverified.
+
+The text is the tail of tmux's reply to XTVERSION (`ESC [ > q`), which is
+`ESC P >|tmux 3.6 ESC \`. Vibe asks at startup and normally consumes the reply;
+here it reached the input box as typed keys, with the `ESC P` prefix eaten.
+
+Ruled out:
+
+- **The bytes the terminal delivers.** A probe agent (a Python script that sends
+  `ESC [ > q`, `ESC [ > c`, `OSC 11 ?` and `ESC [ c` in raw mode and records
+  stdin for 6 s) received the same bytes in a daemon-launched PTY as in plain
+  tmux: `ESC P >|tmux 3.6 ESC \`, `ESC [ > 84;0;0 c`, `ESC [ ? 1;2;4 c`. The
+  daemon adds and answers nothing. (`TmuxQueryFilter` from `dadab6b` covers a
+  different reply: xterm.js answering the *client's* attach queries.)
+- **Plain Vibe in tmux.** No leak in a private tmux with `-f /dev/null` or with
+  `tmux-owner.conf`; with `TMUX` unset and `TERM=xterm-256color`, as daemon PTYs
+  have it; with a non-answering client attached through `script`; or with the
+  window resized from 80×24 to 160×45 0.3, 1 or 2 s into startup.
+- **`vibe --resume`.** Plain tmux stays clean when resuming, too.
+- **The adapter alone.** `vibe_delivery.py --observe-only` in plain tmux, with no
+  `SWITCHBOARD_*` environment, stayed clean.
+
+Working theory: the remaining difference is the daemon's Vibe launch itself:
+`vibe_delivery.py --session` with the PTY's delivery environment
+(`SWITCHBOARD_SESSION_ID`, `SWITCHBOARD_DELIVERY_*`, `SWITCHBOARD_TITLE_FILE`,
+`VIBE_INVOCATION_BIN`) under the systemd scope. Something there delays or
+splits Vibe's startup so it stops waiting for the XTVERSION reply before tmux
+answers, and the late reply is then parsed as keystrokes.
+
+Confirm by: copying the argv and environment of a daemon-launched Vibe (from
+`/proc/<pid>/cmdline` and `environ`, with a throwaway daemon's delivery token)
+into a plain tmux pane, then removing the `SWITCHBOARD_*` variables one at a
+time and checking the prompt line with `tmux capture-pane` after 10 s.
