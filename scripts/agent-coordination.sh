@@ -43,7 +43,20 @@ put() { # append to $1 unless the block is already there
   if [ -s "$f" ]; then printf '\n%s\n' "$BLOCK" >> "$f"; else printf '%s\n' "$BLOCK" > "$f"; fi
   echo "wrote $f"
 }
-for d in "$HOME/.claude" "$HOME/.claude-2"; do [ -d "$d" ] && put "$d/CLAUDE.md"; done
+# Claude Code: ~/.claude/CLAUDE.md holds the block. A second config dir (~/.claude-2, used
+# via CLAUDE_CONFIG_DIR) gets a symlink to it, not a copy: in a session started in ~ that
+# account loads its own CLAUDE.md as user instructions *and* ~/.claude/CLAUDE.md as the
+# project's .claude/CLAUDE.md, so two copies show the block twice. Claude dedupes a symlink.
+[ -d "$HOME/.claude" ] && put "$HOME/.claude/CLAUDE.md"
+link="$HOME/.claude-2/CLAUDE.md"
+if [ -d "$HOME/.claude-2" ]; then
+  if [ -L "$link" ]; then echo "present $link (symlink)"
+  elif [ ! -e "$link" ]; then
+    if [ -n "$CHECK" ]; then echo "MISSING $link (should be a symlink to ../.claude/CLAUDE.md)"
+    else ln -s ../.claude/CLAUDE.md "$link"; echo "linked $link -> ../.claude/CLAUDE.md"; fi
+  else echo "WARNING $link is a regular file; make it a symlink to ../.claude/CLAUDE.md (merge any own content into that file first) or sessions started in ~ see the block twice"
+  fi
+fi
 if [ -d "$HOME/.codex" ]; then
   if [ -s "$HOME/.codex/AGENTS.override.md" ]; then put "$HOME/.codex/AGENTS.override.md"; else put "$HOME/.codex/AGENTS.md"; fi
 fi

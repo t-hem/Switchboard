@@ -249,7 +249,7 @@ outside this repo, in each harness's home, so it is easy to forget. This is the 
 
 | Harness | Global instruction file | Notes |
 | --- | --- | --- |
-| Claude Code | `~/.claude/CLAUDE.md` **and** `~/.claude-2/CLAUDE.md` | One per config dir (`CLAUDE_CONFIG_DIR`); each account reads only its own. Not linked, so edit both. |
+| Claude Code | `~/.claude/CLAUDE.md`; `~/.claude-2/CLAUDE.md` is a **symlink** to it | Each config dir (`CLAUDE_CONFIG_DIR`) reads its own file, but a `~/.claude-2` session started in `~` also loads `~/.claude/CLAUDE.md` as that directory's project `.claude/CLAUDE.md`. Two copies would show the block twice; Claude dedupes the symlink. Edit `~/.claude/CLAUDE.md` only. |
 | Codex | `~/.codex/AGENTS.md` | A non-empty `~/.codex/AGENTS.override.md` replaces it; the script writes there instead if one exists. |
 | Pi | `~/.pi/agent/APPEND_SYSTEM.md` | A trusted project's `.pi/APPEND_SYSTEM.md` takes precedence. `/reload` in a running session. |
 | Vibe | `~/.vibe/AGENTS.md` | Vibe's user-level instructions, read on every start. Deliberately not a custom `--agent` profile: that would need a flag in the synced `agents.json`. |
