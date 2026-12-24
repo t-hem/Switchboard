@@ -24,7 +24,7 @@
     "@fastify/websocket": "^11.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "fastify": "^5.6.1",
-    "harness-bridge": "github:t-hem/harness-bridge#dist/v1.0.0-rc.6",
+    "harness-bridge": "github:t-hem/harness-bridge#dist/v1.0.0-rc.7",
     "nanoid": "^5.1.6",
     "node-pty": "^1.0.0",
     "ws": "^8.18.3"
