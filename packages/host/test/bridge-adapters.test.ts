@@ -37,3 +37,15 @@ test("probes are cached per executable and redone when the file changes", async 
     assert.equal(missing?.installed, false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an agent can name its adapter when its cmd wraps a harness under another name", async () => {
+  const { parseAgentsPayload } = await import("../src/agentsvalidate.ts");
+  const ok = parseAgentsPayload({ updatedAt: 1, agents: { "claude 2": { cmd: "claude-2", adapter: "claude-code" } } });
+  assert.ok(ok.ok && ok.value.agents["claude 2"]!.adapter === "claude-code");
+  assert.equal(parseAgentsPayload({ updatedAt: 1, agents: { x: { cmd: "x", adapter: "../evil" } } }).ok, false);
+  const { BridgeAdapters } = await import("../src/bridge/adapters.ts");
+  const b = new BridgeAdapters(() => process.env);
+  assert.equal(b.forExecutable("/usr/local/bin/claude-2"), null);
+  assert.equal(b.forExecutable("/usr/local/bin/claude-2", "claude-code")?.manifest.id, "claude-code");
+  assert.equal(b.forExecutable("/usr/local/bin/claude-2", "nope"), null);
+});

@@ -35,8 +35,12 @@ export class BridgeAdapters {
     for (const a of this.discovery.ambiguous) console.log(`[bridge] ${a.executable} is claimed by ${a.adapterIds.join(", ")}; none is used`);
   }
 
-  /** The adapter for an executable path, or null when none (or more than one) claims it. */
-  forExecutable(executable: string): InstalledAdapter | null {
+  /**
+   * The adapter for an executable path, or null when none (or more than one) claims it. An agent
+   * that wraps a harness under another name (agents.json "adapter") names its adapter instead.
+   */
+  forExecutable(executable: string, adapterId?: string): InstalledAdapter | null {
+    if (adapterId) return this.discovery.adapters.find((a) => a.manifest.id === adapterId) ?? null;
     return this.discovery.forExecutable(executable);
   }
 
@@ -44,8 +48,8 @@ export class BridgeAdapters {
    * The cached probe of executable's adapter. Probed again when the executable file changes
    * (an upgrade). Never throws: a failed probe is reported as not installed.
    */
-  probe(executable: string): Promise<BridgeProbe> | null {
-    const adapter = this.forExecutable(executable);
+  probe(executable: string, adapterId?: string): Promise<BridgeProbe> | null {
+    const adapter = this.forExecutable(executable, adapterId);
     if (!adapter) return null;
     let stamp = "";
     try { const st = fs.statSync(fs.realpathSync(executable)); stamp = `${st.ino}:${st.mtimeMs}:${st.size}`; } catch { /* probe reports it */ }

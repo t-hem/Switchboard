@@ -383,12 +383,13 @@ export class SessionManager {
     // Tool names in the task API are harness-specific today, so tool-restricted launches stay legacy.
     if (task && opts.taskMcp!.tools) throw new SessionError("bridge-v1 task launches do not take tools yet", 400);
     const executable = this.registry.executablePath(opts.agent);
-    const adapter = executable ? bridge.forExecutable(executable) : null;
+    const adapterId = this.registry.config.agents[opts.agent]?.adapter;
+    const adapter = executable ? bridge.forExecutable(executable, adapterId) : null;
     if (!executable || !adapter) {
       if (task) throw new SessionError("No Bridge adapter for this agent", 400);
       return null;
     }
-    const probed = await bridge.probe(executable);
+    const probed = await bridge.probe(executable, adapterId);
     const needs = opts.resume ? ["launch", "resume"] : task ? ["launch", "deliver", "mcp"] : ["launch"];
     if (task && !(probed?.installed && needs.every((c) => probed.capabilities.includes(c))))
       throw new SessionError(`${adapter.manifest.id} cannot take Bridge task launches here`, 400);

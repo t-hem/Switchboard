@@ -2,7 +2,6 @@ import { sessionTitle } from "../state/sessionTitle.ts";
 import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { api } from "../api/client.ts";
-import { lockedSessions, saveLockedSessions } from "../state/hosts.ts";
 import { relativeTime } from "../state/relativeTime.ts";
 import { rowKey, useSessionOrder } from "../state/useSessionOrder.ts";
 import type { HostState, Session, SessionRef } from "../types.ts";
@@ -46,20 +45,6 @@ export function SessionList({
   // killing a live agent throws away however long it has been working, and once a
   // session is removed from the map nothing in the daemon remembers it.
   const [arming, setArming] = useState<string | null>(null);
-  // A confirm step only helps someone who reads it. A lock is the deliberate act
-  // that a reflexive click cannot perform, so it survives a reload and has to be
-  // undone on purpose before the row can be closed at all.
-  const [locked, setLocked] = useState<Set<string>>(lockedSessions);
-
-  const toggleLock = useCallback((id: string) => {
-    setLocked((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      saveLockedSessions(next);
-      return next;
-    });
-    setArming((prev) => (prev === id ? null : prev));
-  }, []);
 
   const [renameError, setRenameError] = useState("");
   const { ordered, move } = useSessionOrder(merged, states);
@@ -137,7 +122,6 @@ export function SessionList({
               const state=host??states.find(s=>s.entry.id===hostId);
               if(!state)return null;
               const reachable=state.status==="ok";
-              const isLocked = locked.has(session.id);
               const armed = arming === session.id;
               const act = () => {
                 setArming(null);
@@ -229,51 +213,12 @@ export function SessionList({
                       <span
                         role="button"
                         tabIndex={0}
-                        aria-pressed={isLocked}
-                        title={isLocked ? "Unlock to allow closing" : "Lock against an accidental close"}
-                        // No colour classes: these glyphs are colour emoji and paint from
-                        // their own palette, so a text colour here renders nothing and only
-                        // reads as intent that is not happening. Open versus closed shackle
-                        // is what distinguishes the states.
-                        className="shrink-0 rounded px-1.5 py-0.5 text-xs hover:bg-neutral-800"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleLock(session.id);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key !== "Enter" && e.key !== " ") return;
-                          e.stopPropagation();
-                          toggleLock(session.id);
-                        }}
-                      >
-                        {isLocked ? "🔒" : "🔓"}
-                      </span>
-                      <span
-                        role="button"
-                        tabIndex={isLocked ? -1 : 0}
-                        aria-disabled={isLocked}
-                        title={
-                          isLocked
-                            ? "Locked — unlock first"
-                            : session.status === "exited"
-                              ? "Remove from the list"
-                              : "Kill this session"
-                        }
-                        // Locked keeps the unlocked colour and is scaled down by opacity
-                        // rather than given a darker token of its own. Two different
-                        // colour tokens have to be compared to be trusted, and that
-                        // comparison got this backwards once already; an opacity cannot
-                        // resolve to something brighter than the value it applies to.
+                        title={session.status === "exited" ? "Remove from the list" : "Kill this session"}
                         className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
-                          isLocked
-                            ? "cursor-not-allowed text-neutral-400 opacity-40"
-                            : armed
-                              ? "bg-red-900/60 text-red-200 hover:bg-red-900"
-                              : "text-neutral-400 hover:bg-neutral-800 hover:text-red-400"
+                          armed ? "bg-red-900/60 text-red-200 hover:bg-red-900" : "text-neutral-400 hover:bg-neutral-800 hover:text-red-400"
                         }`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (isLocked) return;
                           if (!armed) {
                             setArming(session.id);
                             return;
@@ -283,7 +228,6 @@ export function SessionList({
                         onKeyDown={(e) => {
                           if (e.key !== "Enter" && e.key !== " ") return;
                           e.stopPropagation();
-                          if (isLocked) return;
                           if (!armed) {
                             setArming(session.id);
                             return;
@@ -291,15 +235,13 @@ export function SessionList({
                           act();
                         }}
                       >
-                        {isLocked
-                          ? "✕"
-                          : armed
-                            ? session.status === "exited"
-                              ? "Really delete?"
-                              : "Really kill?"
-                            : session.status === "exited"
-                              ? "Delete"
-                              : "✕"}
+                        {armed
+                          ? session.status === "exited"
+                            ? "Really delete?"
+                            : "Really kill?"
+                          : session.status === "exited"
+                            ? "Delete"
+                            : "✕"}
                       </span>
                     </>
                   )}

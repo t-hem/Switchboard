@@ -218,7 +218,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       p && (await Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), 50))]));
     const agents = await Promise.all(health.agents.map(async (a) => {
       const executable = deps.registry.executablePath(a.name);
-      const probed = executable ? await settled(bridge.probe(executable)) : null;
+      const probed = executable ? await settled(bridge.probe(executable, deps.registry.config.agents[a.name]?.adapter)) : null;
       return probed ? { ...a, bridge: probed } : a;
     }));
     return { ...health, agents, ...(deps.hostConfig.bridge?.tasks && { bridgeTasks: true }), bridge: { adapters: bridge.discovery.adapters.map((x) => ({ id: x.manifest.id, revision: x.manifest.revision, executables: x.manifest.executables })) } };

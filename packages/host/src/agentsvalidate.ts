@@ -34,6 +34,9 @@ export function parseAgentsPayload(body: unknown): { ok: true; value: AgentsConf
     if (raw["args"] !== undefined && !isStringArray(raw["args"])) {
       return { ok: false, error: `agent "${name}": "args" must be an array of strings` };
     }
+    if (raw["adapter"] !== undefined && (typeof raw["adapter"] !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(raw["adapter"]))) {
+      return { ok: false, error: `agent "${name}": "adapter" must be an adapter id` };
+    }
     if (raw["install"] !== undefined && typeof raw["install"] !== "string") {
       return { ok: false, error: `agent "${name}": "install" must be a string` };
     }
@@ -41,6 +44,7 @@ export function parseAgentsPayload(body: unknown): { ok: true; value: AgentsConf
     const def: AgentDef = { cmd: raw["cmd"] };
     if (raw["args"] !== undefined) def.args = raw["args"];
     if (raw["install"] !== undefined) def.install = raw["install"];
+    if (raw["adapter"] !== undefined) def.adapter = raw["adapter"] as string;
 
     if (raw["display"] !== undefined) {
       if (!isRecord(raw["display"])) {

@@ -64,6 +64,11 @@ export type AgentDef = {
   args?: string[];
   /** Display-only install hint. The daemon never executes this. */
   install?: string;
+  /**
+   * The Harness Bridge adapter id for a cmd that wraps a harness under another name (a script
+   * that sets up an account and execs `claude`). Portable: it names an adapter, not a path.
+   */
+  adapter?: string;
   platform?: Record<string, AgentPlatformOverride>;
   /**
    * Cosmetic patterns matched against rendered scrollback (spec §2). Capture group 1
