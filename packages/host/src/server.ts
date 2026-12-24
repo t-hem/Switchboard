@@ -19,6 +19,7 @@ import type { SessionLedger } from "./ledger.js";
 import type { AgentRegistry } from "./registry.js";
 import { SessionError, type SessionManager } from "./sessions.js";
 import { registerSessionDelivery } from "./session-delivery.js";
+import { registerBridgeProxy } from "./bridge/proxy.js";
 import type { AgentsConfigResponse, HealthResponse, HostConfig, Session } from "./types.js";
 import { scanWorkspaces } from "./workspaces.js";
 
@@ -422,6 +423,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   // --- follow-up delivery to operator-launched PTYs (own auth; see session-delivery.ts)
   await app.register(async (api) => registerSessionDelivery(api, deps.sessions, deps.hostConfig.token));
+  if (deps.bridge) {
+    const bridgeCfg = deps.hostConfig.bridge;
+    registerBridgeProxy(app, {
+      tokens: () => [deps.hostConfig.token, ...(bridgeCfg?.subscriberToken ? [bridgeCfg.subscriberToken] : [])],
+      sessions: deps.sessions, env: () => deps.registry.env,
+    });
+  }
 
   // --- authenticated --------------------------------------------------------
   await app.register(async (api) => {

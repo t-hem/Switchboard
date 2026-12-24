@@ -216,7 +216,19 @@ host take task launches through the Bridge (delivery `bridge-v1`). The controlle
 initial prompt and every follow-up as binding deliveries, through the worker's
 `POST /sessions/:id/deliveries`. MCP servers get the task token from the tmux start gate as
 `SWITCHBOARD_MCP_AUTHORIZATION`, so it never appears in argv. Launches that restrict `tools`
-stay on the legacy adapters for now. The integration steps are tracked in the
+stay on the legacy adapters for now.
+
+Remote consumers such as Relay reach session bindings through this daemon, never the socket:
+
+- `GET /bridge/sessions` lists interactive Bridge sessions (`source: "switchboard"`) and harnesses
+  started directly with an adapter plugin (`source: "self"`): `id`, `adapter`, and where known
+  `agent`, `label`, `cwd`, `conversationId`, `title`.
+- `GET /bridge/sessions/:id` (WebSocket) carries binding frames, one JSON object per text message.
+  The first frame must be `hello` with `role: "subscriber"`; anything else closes with 4003.
+  Task (managed) sessions are not offered.
+
+Both take `Authorization: Bearer <token>` (or `?token=`) with the host token or a narrower
+`bridge.subscriberToken` (32+ characters) from `host.json`. The integration steps are tracked in the
 Bridge repo's `PROGRESS.md`.
 
 ### `agents.json` — fleet-wide, synced between hosts by the client

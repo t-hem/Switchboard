@@ -181,3 +181,50 @@ test("bridge-v1 is refused for an adapter without mcp (the sample)", async () =>
   await assert.rejects(sessions.createSession({ agent: "sample", cwd: dir, managed: { source: "app", taskId: "t3", kind: "temporary" },
     taskMcp: { delivery: "bridge-v1", token: "y".repeat(43), servers: [] } }), (e: { status?: number }) => e.status === 400);
 });
+
+test("the remote proxy lists Bridge sessions and grants only the subscriber role", async (t) => {
+  const { default: Fastify } = await import("fastify");
+  const { default: websocket } = await import("@fastify/websocket");
+  const { default: WebSocket } = await import("ws");
+  const { registerBridgeProxy } = await import("../src/bridge/proxy.ts");
+  const { sessions } = setup();
+  const s = await sessions.createSession({ agent: "sample", cwd: dir, idempotencyKey: "proxy-1" });
+  const app = Fastify();
+  await app.register(websocket);
+  const sub = "s".repeat(32);
+  registerBridgeProxy(app, { tokens: () => ["admin-token", sub], sessions, env: () => process.env });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  t.after(async () => { await app.close(); await sessions.kill(s.id); });
+  const base = `127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  await until(() => sessions.get(s.id)?.delivery === "bridge-v1");
+
+  assert.equal((await fetch(`http://${base}/bridge/sessions`)).status, 401);
+  const listed = await (await fetch(`http://${base}/bridge/sessions`, { headers: { Authorization: "Bearer " + sub } })).json() as { id: string; source: string; adapter: string; socket?: string }[];
+  const mine = listed.find((x) => x.id === s.id);
+  assert.equal(mine?.source, "switchboard");
+  assert.equal(mine?.adapter, "sample");
+  assert.equal(mine?.socket, undefined, "the socket path is not exposed");
+
+  const open = (role: string) => new Promise<{ replies: unknown[]; closed: Promise<number>; ws: InstanceType<typeof WebSocket> }>((resolve, reject) => {
+    const ws = new WebSocket(`ws://${base}/bridge/sessions/${s.id}`, { headers: { Authorization: "Bearer " + sub } });
+    const replies: unknown[] = [];
+    const closed = new Promise<number>((r) => ws.on("close", (code) => r(code)));
+    ws.on("message", (d) => replies.push(JSON.parse(String(d))));
+    ws.on("open", () => { ws.send(JSON.stringify({ requestId: "h", op: "hello", args: { client: "test", role, bridgeMajor: 1 } })); resolve({ replies, closed, ws }); });
+    ws.on("error", reject);
+  });
+  const owner = await open("owner");
+  assert.equal(await owner.closed, 4003);
+
+  const subscriber = await open("subscriber");
+  await until(() => subscriber.replies.some((r) => (r as { requestId?: string }).requestId === "h"));
+  assert.equal((subscriber.replies.find((r) => (r as { requestId?: string }).requestId === "h") as { ok: boolean }).ok, true);
+  subscriber.ws.send(JSON.stringify({ requestId: "w", op: "whoami", args: {} }));
+  const who = await until(() => subscriber.replies.find((r) => (r as { requestId?: string }).requestId === "w")) as { ok: boolean; error?: { code: string } };
+  assert.equal(who.ok, false, "whoami cannot pass through the proxy");
+  subscriber.ws.close();
+
+  const status = await new Promise<number>((r) => new WebSocket(`ws://${base}/bridge/sessions/nope`, { headers: { Authorization: "Bearer " + sub } })
+    .on("unexpected-response", (_req, res) => r(res.statusCode ?? 0)).on("error", () => undefined));
+  assert.equal(status, 404);
+});
