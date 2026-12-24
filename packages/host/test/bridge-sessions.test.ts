@@ -123,3 +123,61 @@ test("task launches and initial prompts keep the legacy path", async () => {
   assert.equal(created[0]!.executable, harness);
   await sessions.kill(s.id);
 });
+
+/** A minimal adapter that records its launch request and plans the harness itself (a sleep). */
+function fakeMcpAdapter(root: string) {
+  const dir = path.join(root, "fakemcp");
+  fs.mkdirSync(path.join(dir, "checks"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ id: "fakemcp", name: "Fake", revision: 1, entry: "./adapter",
+    executables: ["fakemcp-harness"], platforms: ["linux"], capabilities: ["launch", "deliver", "mcp"],
+    checks: [{ id: "noop", entry: "./checks/noop", gates: ["deliver"] }] }));
+  fs.writeFileSync(path.join(dir, "checks", "noop"), "#!/bin/sh\necho '{\"ok\":true,\"result\":{\"result\":\"pass\"}}'\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "adapter"), `#!${process.execPath}
+let input = ""; process.stdin.on("data", (d) => (input += d)); process.stdin.on("end", () => {
+  const op = process.argv[2], req = input ? JSON.parse(input) : {};
+  const out = (result) => process.stdout.write(JSON.stringify({ ok: true, result }) + "\\n");
+  if (op === "describe") return out({ id: "fakemcp", revision: 1, capabilities: ["launch", "deliver", "mcp"] });
+  if (op === "probe") return out({ installed: true, version: "1.0.0", capabilities: ["launch", "deliver", "mcp"] });
+  if (op === "cleanup") return out({});
+  require("fs").writeFileSync(req.stateDir + "/request.json", input);
+  out({ argv: [req.executable, "30"], env: {}, cleanup: {}, capabilities: ["launch", "deliver", "mcp"] });
+});
+`, { mode: 0o755 });
+  const harness = path.join(root, "bin", "fakemcp-harness");
+  fs.mkdirSync(path.dirname(harness), { recursive: true });
+  fs.writeFileSync(harness, "#!/bin/sh\nexec sleep \"$1\"\n", { mode: 0o755 });
+  return harness;
+}
+
+test("a bridge-v1 task launch is managed, carries MCP servers by SecretRef and hands the token to the backend", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sb-fakemcp-"));
+  const fake = fakeMcpAdapter(root);
+  const { backend, created } = pipeBackend();
+  const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [] };
+  const registry = { resolved: () => ({ args: [] }), executablePath: () => fake, env: { PATH: process.env.PATH!, HOME: os.homedir() }, config: { agents: {} } };
+  const sessions = new SessionManager(hostConfig as never, registry as never, { add: () => undefined, remove: () => undefined } as never, backend);
+  sessions.useBridge(new BridgeAdapters(() => registry.env as NodeJS.ProcessEnv, [root]));
+  const token = "x".repeat(43);
+  const s = await sessions.createSession({ agent: "fake", cwd: dir, idempotencyKey: "task-1",
+    managed: { source: "app", taskId: "t1", kind: "temporary" },
+    taskMcp: { delivery: "bridge-v1", token, model: "m1", servers: [{ name: "switchboard", url: "http://c/task-mcp/switchboard" }] } });
+  try {
+    assert.deepEqual(s.managed, { source: "app", taskId: "t1", kind: "temporary" });
+    assert.equal(s.label, "app · t1");
+    const req = JSON.parse(fs.readFileSync(path.join(s.bridge!.stateDir, "request.json"), "utf8"));
+    assert.equal(req.mode, "managed");
+    assert.equal(req.model, "m1");
+    assert.deepEqual(req.mcpServers, [{ name: "switchboard", transport: "http", url: "http://c/task-mcp/switchboard", headers: { Authorization: { env: "SWITCHBOARD_MCP_AUTHORIZATION" } } }]);
+    assert.ok(!JSON.stringify(req).includes(token), "the token never reaches the adapter");
+    assert.equal(created[0]!.mcpToken, token);
+    assert.ok(!created[0]!.args.join(" ").includes(token));
+    await assert.rejects(sessions.createSession({ agent: "fake", cwd: dir, managed: { source: "app", taskId: "t2", kind: "temporary" },
+      taskMcp: { delivery: "bridge-v1", token, tools: ["x"], servers: [] } }), (e: { status?: number }) => e.status === 400);
+  } finally { await sessions.kill(s.id); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("bridge-v1 is refused for an adapter without mcp (the sample)", async () => {
+  const { sessions } = setup();
+  await assert.rejects(sessions.createSession({ agent: "sample", cwd: dir, managed: { source: "app", taskId: "t3", kind: "temporary" },
+    taskMcp: { delivery: "bridge-v1", token: "y".repeat(43), servers: [] } }), (e: { status?: number }) => e.status === 400);
+});

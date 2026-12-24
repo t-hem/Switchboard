@@ -123,9 +123,10 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
 
   const bridgeRaw = raw["bridge"];
   if (bridgeRaw !== undefined && (!isRecord(bridgeRaw) || (bridgeRaw["enabled"] !== undefined && typeof bridgeRaw["enabled"] !== "boolean")
+      || (bridgeRaw["tasks"] !== undefined && typeof bridgeRaw["tasks"] !== "boolean")
       || (bridgeRaw["adapterRoots"] !== undefined && !(Array.isArray(bridgeRaw["adapterRoots"]) && bridgeRaw["adapterRoots"].every((r) => typeof r === "string" && path.isAbsolute(r))))))
-    throw new Error("bridge must be { enabled?: boolean, adapterRoots?: absolute paths }");
-  const bridge = isRecord(bridgeRaw) ? { enabled: bridgeRaw["enabled"] === true, ...(bridgeRaw["adapterRoots"] ? { adapterRoots: bridgeRaw["adapterRoots"] as string[] } : {}) } : undefined;
+    throw new Error("bridge must be { enabled?: boolean, tasks?: boolean, adapterRoots?: absolute paths }");
+  const bridge = isRecord(bridgeRaw) ? { enabled: bridgeRaw["enabled"] === true, tasks: bridgeRaw["tasks"] === true, ...(bridgeRaw["adapterRoots"] ? { adapterRoots: bridgeRaw["adapterRoots"] as string[] } : {}) } : undefined;
 
   return {
     config: {

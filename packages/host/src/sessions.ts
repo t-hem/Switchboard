@@ -375,12 +375,23 @@ export class SessionManager {
 
   async #bridgeRoute(opts: CreateOptions): Promise<{ adapter: InstalledAdapter; executable: string } | null> {
     const bridge = this.#bridge;
-    if (!bridge || opts.taskMcp || opts.managed || opts.initialPrompt !== undefined) return null;
+    const task = opts.taskMcp?.delivery === "bridge-v1";
+    if (!bridge || (opts.taskMcp && !task) || (opts.managed && !task) || opts.initialPrompt !== undefined) {
+      if (task) throw new SessionError("bridge-v1 task launches need a Bridge host and send their prompt as a delivery", 400);
+      return null;
+    }
+    // Tool names in the task API are harness-specific today, so tool-restricted launches stay legacy.
+    if (task && opts.taskMcp!.tools) throw new SessionError("bridge-v1 task launches do not take tools yet", 400);
     const executable = this.registry.executablePath(opts.agent);
     const adapter = executable ? bridge.forExecutable(executable) : null;
-    if (!executable || !adapter) return null;
+    if (!executable || !adapter) {
+      if (task) throw new SessionError("No Bridge adapter for this agent", 400);
+      return null;
+    }
     const probed = await bridge.probe(executable);
-    const needs = opts.resume ? ["launch", "resume"] : ["launch"];
+    const needs = opts.resume ? ["launch", "resume"] : task ? ["launch", "deliver", "mcp"] : ["launch"];
+    if (task && !(probed?.installed && needs.every((c) => probed.capabilities.includes(c))))
+      throw new SessionError(`${adapter.manifest.id} cannot take Bridge task launches here`, 400);
     if (!probed?.installed || !needs.every((c) => probed.capabilities.includes(c))) return null;
     return { adapter, executable };
   }
@@ -397,10 +408,15 @@ export class SessionManager {
     const stateDir = path.join(this.#dir, "bridge", id);
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     const generation = 1;
+    const task = opts.taskMcp?.delivery === "bridge-v1" ? opts.taskMcp : undefined;
     const request = {
-      session: { id, generation }, executable, cwd, mode: "interactive" as const,
+      session: { id, generation }, executable, cwd, mode: task ? "managed" as const : "interactive" as const,
       extraArgs: [...resolvedAgent.args, ...(opts.extraArgs ?? [])], binding: { socket }, stateDir,
       ...(opts.resume && { conversationId: opts.resume.conversationId }),
+      ...(task?.model && { model: task.model }),
+      // The header is "Bearer <token>" from SWITCHBOARD_MCP_AUTHORIZATION, which the tmux start script
+      // derives from the gate's token file (see mcpToken below): never in argv or an adapter-written file.
+      ...(task && { mcpServers: task.servers.map((s) => ({ name: s.name, transport: "http" as const, url: s.url, headers: { Authorization: { env: "SWITCHBOARD_MCP_AUTHORIZATION" } } })) }),
     };
     const env = { ...(this.registry.env as Record<string, string>) };
     let plan;
@@ -417,10 +433,11 @@ export class SessionManager {
     for (const name of plan.unsetEnv ?? []) delete env[name];
     const session: Session = {
       id,
+      ...(opts.managed && { managed: opts.managed }),
       agent: opts.agent,
       cwd,
       hasLaunchLabel: Boolean(opts.label?.trim()),
-      label: opts.label?.trim() || `${path.basename(cwd)} · ${opts.agent}`,
+      label: opts.label?.trim() || (opts.managed ? `${opts.managed.source} · ${opts.managed.taskId}` : `${path.basename(cwd)} · ${opts.agent}`),
       status: "running",
       exitCode: null,
       pid: 0,
@@ -435,7 +452,7 @@ export class SessionManager {
     this.#bridgeCleanups.set(id, { adapter, cleanup: plan.cleanup ?? {} });
     let child: SessionHandle;
     try {
-      child = this.backend.create({ session, executable: plan.argv[0]!, args: plan.argv.slice(1), env });
+      child = this.backend.create({ session, executable: plan.argv[0]!, args: plan.argv.slice(1), env, ...(task && { mcpToken: task.token }) });
     } catch (err) {
       this.#bridgeCleanups.delete(id);
       fs.rmSync(stateDir, { recursive: true, force: true });
@@ -617,7 +634,7 @@ export class SessionManager {
 
   #bridgeClient(id: string) {
     const runtime = this.#sessions.get(id);
-    if (!runtime?.session.bridge || runtime.session.status !== "running" || runtime.session.managed) return null;
+    if (!runtime?.session.bridge || runtime.session.status !== "running") return null;
     return { runtime, client: runtime.owner?.client ?? null };
   }
 
@@ -627,17 +644,17 @@ export class SessionManager {
   }
 
   /** Delivery to a Bridge session goes to its binding, which queues and acknowledges it. */
-  bridgeDeliver(id: string, body: { content: string; idempotencyKey: string; mode: SessionReceipt["mode"] }): Promise<SessionReceipt> | null {
+  bridgeDeliver(id: string, body: { content: string; idempotencyKey: string; mode: SessionReceipt["mode"]; interrupt?: boolean }): Promise<SessionReceipt> | null {
     const target = this.#bridgeClient(id);
     if (!target) return null;
     const { client } = target;
     if (!client) return Promise.reject(new SessionDeliveryError("The session's binding is not connected", 503));
     if (!client.has("deliver")) return Promise.reject(new SessionDeliveryError("Session has no supported chat delivery adapter", 409));
-    return client.deliver({ content: body.content, idempotencyKey: body.idempotencyKey, mode: body.mode }).then((r) => {
+    return client.deliver({ content: body.content, idempotencyKey: body.idempotencyKey, mode: body.mode, ...(body.interrupt && { interrupt: true }) }).then((r) => {
       if (!this.#bridgeDeliveries.has(r.deliveryId)) this.#bridgeDeliveries.set(r.deliveryId, { mode: body.mode, created: Date.now() });
       return this.#receipt(id, r);
     }, (err: unknown) => {
-      if (err instanceof BridgeRequestError) throw new SessionDeliveryError(err.message, err.code === "conflict" ? 409 : err.code === "busy" ? 429 : err.code === "invalid_input" ? 400 : 502);
+      if (err instanceof BridgeRequestError) throw new SessionDeliveryError(err.message, err.code === "conflict" || err.code === "unsupported" ? 409 : err.code === "busy" ? 429 : err.code === "invalid_input" ? 400 : 502);
       throw new SessionDeliveryError("The session's binding did not answer", 503);
     });
   }

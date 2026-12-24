@@ -111,6 +111,24 @@ export class TaskDispatcher {
     });
   }
 
+  /**
+   * Hand a bridge-v1 attempt's open deliveries to its worker's session-delivery API (idempotent by
+   * row id) and record the binding's receipt. Repeated each pass until the receipt is final.
+   */
+  private async forward(target: Destination, session: string, attempt: string) {
+    const rows = this.db.prepare("SELECT id,content,mode,interrupt FROM deliveries WHERE attempt=? AND state IN ('queued','uncertain') ORDER BY created,rowid").all(attempt);
+    for (const row of rows) {
+      let receipt: unknown;
+      try {
+        receipt = await this.call(target, "/sessions/" + encodeURIComponent(session) + "/deliveries",
+          { content: String(row.content), idempotencyKey: String(row.id), mode: String(row.mode), ...(Number(row.interrupt) ? { interrupt: true } : {}) });
+      } catch { return; /* retried next pass; a rejection that is final arrives as a failed receipt */ }
+      if (!record(receipt) || !["queued", "uncertain", "delivered", "failed"].includes(String(receipt.state))) continue;
+      this.db.prepare("UPDATE deliveries SET state=?,reason=?,session=? WHERE id=? AND state IN ('queued','uncertain')")
+        .run(String(receipt.state), typeof receipt.reason === "string" ? receipt.reason : null, session, String(row.id));
+    }
+  }
+
   private uncertain(task: string) {
     this.transaction(() => {
       if (this.db.prepare("UPDATE tasks SET status='reconciling' WHERE id=? AND status IN ('running','launching')").run(task).changes)
@@ -146,6 +164,7 @@ export class TaskDispatcher {
         const observed=match??await this.call(target,"/managed-exits/"+encodeURIComponent(key));
         if(!match && (!sessionInfo(observed)||observed.status!=="exited"))throw Error("Attempt missing from inventory");
         this.observe(task, key, observed);
+        if (match && match.status === "running" && JSON.parse(String(attempt.plan)).delivery === "bridge-v1") await this.forward(target, match.id, key);
       } catch { this.uncertain(task); }
     }
     this.expire();
@@ -174,7 +193,11 @@ export class TaskDispatcher {
           reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
         }
         const native = health.agents.find(a=>a.name===option.agent)?.deliveryAdapter;
-        if(isDeliveryAdapter(native)) delivery=native;
+        const bridged = health.agents.find(a=>a.name===option.agent)?.bridge;
+        // Bridge task launches are opt-in per worker (host.json bridge.tasks) and take no tool list yet.
+        if (health.bridgeTasks === true && !launch?.tools && record(bridged) && Array.isArray(bridged.capabilities)
+          && ["launch","deliver","mcp"].every(c => (bridged.capabilities as unknown[]).includes(c))) delivery="bridge-v1";
+        else if(isDeliveryAdapter(native)) delivery=native;
         else if(health.piDeliveryVersion===1 && health.agents.some(a=>a.name===option.agent && a.promptHarness==="pi")) delivery="pi-v1";
       } catch { reason = "Configured launch host unavailable"; continue; }
       if (this.stopped) { this.rejectLaunch(task,"Launch worker stopping"); return; }
@@ -186,9 +209,14 @@ export class TaskDispatcher {
       const {key,token}=claim;
       const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
       const binding:Binding={token,delivery,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
+      const prompt = launch ? (request.instructions || undefined) : initialPrompt(request);
+      // A Bridge session receives its prompt as its first delivery: confirmed by a receipt, and
+      // never part of an argv or the tmux protocol.
+      if (delivery === "bridge-v1" && prompt) this.db.prepare(`INSERT INTO deliveries(id,task,attempt,session,caller,retry_key,content,mode,interrupt,state,created)
+        VALUES(?,?,?,'',?,'initial-prompt',?,'immediate',0,'queued',?)`).run(randomUUID().replace(/-/g,""),task,key,String(row.source),prompt,Date.now());
       try {
         const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
-          requiredBackend: "tmux", initialPrompt: launch ? (request.instructions || undefined) : initialPrompt(request), extraArgs: option.args ?? [], label: launch?.label, idempotencyKey: key });
+          requiredBackend: "tmux", initialPrompt: delivery === "bridge-v1" ? undefined : prompt, extraArgs: option.args ?? [], label: launch?.label, idempotencyKey: key });
         this.observe(task, key, session);
       } catch (error) {
         if (error instanceof SessionError) {

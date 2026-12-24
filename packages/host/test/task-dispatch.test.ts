@@ -118,3 +118,61 @@ test("operator worker choice persists and explicit task hosts retain precedence"
     assert.equal(store.operator.routes(config)[0]?.selectedHost,null);
   }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test("a bridge-v1 worker gets its prompt as a forwarded delivery, never in the launch body", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t4b-"));
+  const store = new TaskStore(path.join(dir, "tasks.sqlite"), undefined, { ...defaultPolicy, cooldownMs: 0 });
+  let session: { id: string; idempotencyKey: string; status: string } | undefined;
+  const launches: Record<string, unknown>[] = [];
+  const posted: Record<string, unknown>[] = [];
+  const call = async (target: { url: string }, route: string, body?: unknown) => {
+    if (target.url === "http://alpha") throw Error("offline");
+    if (route === "/health") return { taskMcpVersion: 1, sessionBackend: "tmux", bridgeTasks: true,
+      agents: [{ name: "pi", available: true, promptHarness: "pi", bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+    if (route === "/sessions" && body) {
+      launches.push(body as Record<string, unknown>);
+      return session = { id: "pty-b", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey };
+    }
+    if (route === "/sessions/pty-b/deliveries") {
+      posted.push(body as Record<string, unknown>);
+      return { id: "d-1", session: "pty-b", mode: "immediate", state: posted.length > 1 ? "delivered" : "uncertain", reason: null, created: 1 };
+    }
+    return session ? [session] : [];
+  };
+  try {
+    const task = store.accept("app", { version: 1, instructions: "do the thing" });
+    const worker = store.dispatcher(config, call);
+    await worker.launch(task.id);
+    assert.equal(launches.length, 1);
+    assert.equal((launches[0]!.taskMcp as { delivery: string }).delivery, "bridge-v1");
+    assert.equal(launches[0]!.initialPrompt, undefined);
+    await worker.tick();
+    assert.equal(posted.length, 1);
+    assert.deepEqual(JSON.parse(String(posted[0]!.content)), { instructions: "do the thing", context: {} });
+    assert.equal(posted[0]!.mode, "immediate");
+    await worker.tick(); // uncertain is retried with the same key until final
+    assert.equal(posted.length, 2);
+    assert.equal(posted[1]!.idempotencyKey, posted[0]!.idempotencyKey);
+    await worker.tick(); // delivered: nothing more to send
+    assert.equal(posted.length, 2);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("without bridgeTasks on the worker, the legacy adapter is kept", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t4c-"));
+  const store = new TaskStore(path.join(dir, "tasks.sqlite"), undefined, { ...defaultPolicy, cooldownMs: 0 });
+  const launches: Record<string, unknown>[] = [];
+  const call = async (target: { url: string }, route: string, body?: unknown) => {
+    if (target.url === "http://alpha") throw Error("offline");
+    if (route === "/health") return { taskMcpVersion: 1, piDeliveryVersion: 1, sessionBackend: "tmux",
+      agents: [{ name: "pi", available: true, promptHarness: "pi", bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+    if (body) { launches.push(body as Record<string, unknown>); return { id: "pty-c", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey }; }
+    return [];
+  };
+  try {
+    const task = store.accept("app", { version: 1, instructions: "legacy" });
+    await store.dispatcher(config, call).launch(task.id);
+    assert.equal((launches[0]!.taskMcp as { delivery: string }).delivery, "pi-v1");
+    assert.ok(typeof launches[0]!.initialPrompt === "string");
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -113,23 +113,24 @@ export class SessionDeliveries {
 }
 
 /** The body of POST /sessions/:id/deliveries, validated. */
-export function parseDelivery(body: unknown): { content: string; idempotencyKey: string; mode: SessionReceipt["mode"] } {
+export function parseDelivery(body: unknown): { content: string; idempotencyKey: string; mode: SessionReceipt["mode"]; interrupt?: boolean } {
   const b = body as Record<string, unknown> | null;
   if (
     !b || typeof b !== "object" || Array.isArray(b) ||
-    Object.keys(b).some((k) => !["content", "mode", "idempotencyKey"].includes(k)) ||
+    Object.keys(b).some((k) => !["content", "mode", "idempotencyKey", "interrupt"].includes(k)) ||
     typeof b.content !== "string" || !b.content.trim() || b.content.length > MAX_CONTENT ||
     typeof b.idempotencyKey !== "string" || !b.idempotencyKey || b.idempotencyKey.length > 128 ||
-    (b.mode !== undefined && b.mode !== "active" && b.mode !== "immediate")
+    (b.mode !== undefined && b.mode !== "active" && b.mode !== "immediate") ||
+    (b.interrupt !== undefined && typeof b.interrupt !== "boolean")
   )
-    throw new SessionDeliveryError("Expected content, idempotencyKey and optional mode (active or immediate)", 400);
-  return { content: b.content, idempotencyKey: b.idempotencyKey, mode: (b.mode ?? "active") as SessionReceipt["mode"] };
+    throw new SessionDeliveryError("Expected content, idempotencyKey, optional mode (active or immediate) and optional interrupt", 400);
+  return { content: b.content, idempotencyKey: b.idempotencyKey, mode: (b.mode ?? "active") as SessionReceipt["mode"], ...(b.interrupt === true && { interrupt: true }) };
 }
 
 /** Sessions whose delivery goes through a Harness Bridge binding instead of this queue. */
 export interface BridgeDelivery {
   /** null when the session is not a Bridge session that can deliver. */
-  bridgeDeliver(id: string, body: { content: string; idempotencyKey: string; mode: SessionReceipt["mode"] }): Promise<SessionReceipt> | null;
+  bridgeDeliver(id: string, body: { content: string; idempotencyKey: string; mode: SessionReceipt["mode"]; interrupt?: boolean }): Promise<SessionReceipt> | null;
   bridgeReceipt(id: string, delivery: string): Promise<SessionReceipt | undefined> | null;
 }
 

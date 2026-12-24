@@ -211,7 +211,12 @@ of an agent whose adapter offers `launch` start through the adapter's launch pla
 connects to the session's binding as its owner and takes conversation, title and attention from
 it in place of the title-observer and attention files. The binding's socket and state live in
 `$XDG_RUNTIME_DIR/switchboard-bridge-<uid>/` and `~/.switchboard/bridge/<session>/`. After a
-restart, the daemon reconnects to the bindings of sessions tmux kept running. The integration steps are tracked in the
+restart, the daemon reconnects to the bindings of sessions tmux kept running. `"tasks": true` also makes this
+host take task launches through the Bridge (delivery `bridge-v1`). The controller sends the
+initial prompt and every follow-up as binding deliveries, through the worker's
+`POST /sessions/:id/deliveries`. MCP servers get the task token from the tmux start gate as
+`SWITCHBOARD_MCP_AUTHORIZATION`, so it never appears in argv. Launches that restrict `tools`
+stay on the legacy adapters for now. The integration steps are tracked in the
 Bridge repo's `PROGRESS.md`.
 
 ### `agents.json` — fleet-wide, synced between hosts by the client

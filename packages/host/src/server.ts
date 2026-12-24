@@ -218,7 +218,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const probed = executable ? await settled(bridge.probe(executable)) : null;
       return probed ? { ...a, bridge: probed } : a;
     }));
-    return { ...health, agents, bridge: { adapters: bridge.discovery.adapters.map((x) => ({ id: x.manifest.id, revision: x.manifest.revision, executables: x.manifest.executables })) } };
+    return { ...health, agents, ...(deps.hostConfig.bridge?.tasks && { bridgeTasks: true }), bridge: { adapters: bridge.discovery.adapters.map((x) => ({ id: x.manifest.id, revision: x.manifest.revision, executables: x.manifest.executables })) } };
   }
 
   // --- websocket stream -----------------------------------------------------

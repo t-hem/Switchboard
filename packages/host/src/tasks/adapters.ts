@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const deliveryAdapters = ["pi-v1","vibe-v1","codex-v1","claude-v1"] as const;
+// bridge-v1: the session runs under a Harness Bridge adapter. Its deliveries are forwarded by the
+// task controller to the worker's POST /sessions/:id/deliveries rather than claimed in-harness.
+export const deliveryAdapters = ["pi-v1","vibe-v1","codex-v1","claude-v1","bridge-v1"] as const;
 export type DeliveryAdapter = typeof deliveryAdapters[number];
 export function isDeliveryAdapter(value: unknown): value is DeliveryAdapter {
   return deliveryAdapters.some(adapter => value === adapter);

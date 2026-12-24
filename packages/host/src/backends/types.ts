@@ -8,6 +8,11 @@ export type SpawnRequest = {
   taskMcp?: import("../tasks/result-mcp.js").Binding;
   args: string[];
   env: Record<string, string>;
+  /**
+   * SWITCHBOARD_MCP_TOKEN for a Bridge task launch. Kept out of argv and the tmux protocol: the
+   * tmux backend writes it to the gate's private file and the start script exports it.
+   */
+  mcpToken?: string;
 };
 
 /** PTY ownership differs from attachment ownership on persistent backends. */

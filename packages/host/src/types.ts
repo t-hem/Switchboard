@@ -105,10 +105,12 @@ export type HostConfig = {
    * Harness Bridge, opt-in per machine while the integration lands. `adapterRoots` adds
    * absolute directories of adapters beyond the ones shipped in the harness-bridge package.
    */
-  bridge?: { enabled?: boolean; adapterRoots?: string[] };
+  bridge?: { enabled?: boolean; tasks?: boolean; adapterRoots?: string[] };
 };
 
 export type HealthResponse = {
+  /** This worker takes bridge-v1 task launches (host.json bridge.tasks). */
+  bridgeTasks?: boolean;
   /** Present when the Bridge is enabled on this host. */
   bridge?: { adapters: { id: string; revision: number; executables: string[] }[] };
   taskMcpVersion?:number;
