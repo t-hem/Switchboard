@@ -16,7 +16,7 @@ import { adapterFile } from "./tasks/adapters.js";
  * cosmetic: every failure here degrades to "no saved title".
  */
 
-export type Conversation = { harness: "claude" | "pi" | "codex" | "vibe"; profile: string; id: string };
+export type Conversation = { harness: string; profile: string; id: string };
 
 const MAX_ID = 200;
 const MAX_PROFILE = 1024;

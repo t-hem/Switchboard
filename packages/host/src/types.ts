@@ -13,7 +13,8 @@ export type Session = {
   /** The saved conversation this PTY was launched to resume; `conversation` reports what it opened. */
   resume?: { conversationId: string };
   /** The harness conversation last reported in this PTY; keys the durable user-title map. */
-  conversation?: { harness: "claude" | "pi" | "codex" | "vibe"; profile: string; id: string };
+  /** harness: the legacy harness name, or for other Bridge adapters the adapter id. */
+  conversation?: { harness: string; profile: string; id: string };
   /** Present on session list and detail responses from hosts with title-source support. */
   titles?: { user: string | null; harness: string | null; external: string | null };
   status: SessionStatus;
@@ -27,6 +28,11 @@ export type Session = {
   delivery?: "codex-v1" | "vibe-v1";
   backend?: "direct" | "tmux";
   recovery?: string;
+  /**
+   * Launched through a Harness Bridge adapter: its binding socket and launch state. Persisted
+   * so a restarted daemon reconnects to the binding of a PTY that kept running.
+   */
+  bridge?: { adapter: string; socket: string; stateDir: string; generation: number };
   /**
    * An approval or question the harness is holding open for the operator, as its adapter
    * reported it. Attached per response from the PTY's attention file; never persisted.

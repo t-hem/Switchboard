@@ -556,7 +556,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         || typeof managed.source!=="string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(managed.source)
         || typeof managed.taskId!=="string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(managed.taskId)
         || (managed.kind!=="permanent" && managed.kind!=="temporary"))) throw new SessionError("Invalid managed session identity",400);
-      const session = deps.sessions.create({
+      const session = await deps.sessions.createSession({
         managed:managed===undefined?undefined:{source:managed.source as string,taskId:managed.taskId as string,kind:managed.kind as "temporary"|"permanent"},
         taskMcp:body.taskMcp as Binding|undefined,
         initialPrompt: asString(body.initialPrompt),

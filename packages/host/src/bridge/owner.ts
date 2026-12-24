@@ -1,0 +1,114 @@
+// The daemon's owner connection to one session's binding. Keeps the latest conversation, title,
+// attention and readiness, reconnecting while the PTY lives (the binding comes up a moment after
+// the harness starts, and after a daemon restart the harness is still running under tmux).
+import { BindingClient, type SnapshotResult } from "harness-bridge";
+
+export type BridgeState = {
+  conversationId: string | null;
+  /** Reason of the last conversation change, when it was observed as an event. */
+  reason?: string;
+  title: string | null;
+  /** The oldest open attention, if any. */
+  attention: { kind: "approval" | "question"; since: number } | null;
+  ready: boolean;
+  profile: string | null;
+};
+
+export type OwnerOptions = {
+  socket: string;
+  label: string;
+  /** Called after every state change. */
+  onChange(state: BridgeState): void;
+  /** Stop reconnecting once this is false (the PTY exited). */
+  alive(): boolean;
+};
+
+const RETRY_MS = [100, 200, 400, 800, 1500, 3000];
+
+export class BridgeOwner {
+  #client: BindingClient | null = null;
+  #closed = false;
+  #attempt = 0;
+  #attention = new Map<string, { kind: "approval" | "question"; since: number }>();
+  state: BridgeState = { conversationId: null, title: null, attention: null, ready: false, profile: null };
+  readonly #opts: OwnerOptions;
+
+  constructor(opts: OwnerOptions) {
+    this.#opts = opts;
+    void this.#connect();
+  }
+
+  get connected(): boolean { return this.#client !== null; }
+  get client(): BindingClient | null { return this.#client; }
+
+  close(): void {
+    this.#closed = true;
+    this.#client?.close();
+    this.#client = null;
+  }
+
+  async #connect(): Promise<void> {
+    while (!this.#closed && this.#opts.alive()) {
+      try {
+        const client = await BindingClient.connect(this.#opts.socket, { client: "switchboard", role: "owner", timeoutMs: 3000 });
+        if (this.#closed) { client.close(); return; }
+        this.#client = client;
+        this.#attempt = 0;
+        client.onEvent((e) => this.#event(e.type, e.data as Record<string, unknown>));
+        client.onResync((s) => this.#snapshot(s));
+        client.onClose(() => {
+          if (this.#client !== client) return;
+          this.#client = null;
+          if (!this.#closed) setTimeout(() => void this.#connect(), RETRY_MS[0]).unref();
+        });
+        const sub = await client.subscribe();
+        // A fresh subscription carries no history: start from the binding's current state.
+        this.#snapshot(sub.snapshot ?? (await client.snapshot()));
+        if (this.#attempt === 0) console.log(`[${this.#opts.label}] bridge binding connected`);
+        return;
+      } catch (err) {
+        if (this.#closed || !this.#opts.alive()) return;
+        const delay = RETRY_MS[Math.min(this.#attempt++, RETRY_MS.length - 1)]!;
+        if (this.#attempt === RETRY_MS.length) console.log(`[${this.#opts.label}] bridge binding not reachable yet: ${err instanceof Error ? err.message : String(err)}`);
+        await new Promise((r) => setTimeout(r, delay).unref());
+      }
+    }
+  }
+
+  #snapshot(s: SnapshotResult): void {
+    this.#attention = new Map(s.attention.map((a) => [a.key, { kind: a.kind, since: Date.parse(a.since) }]));
+    this.state = { ...this.state, conversationId: s.conversationId, title: s.title, ready: s.ready, profile: s.profile ?? null, attention: this.#oldest() };
+    this.#opts.onChange(this.state);
+  }
+
+  #oldest(): BridgeState["attention"] {
+    let best: BridgeState["attention"] = null;
+    for (const a of this.#attention.values()) if (!best || a.since < best.since) best = a;
+    return best;
+  }
+
+  #event(type: string, d: Record<string, unknown>): void {
+    switch (type) {
+      case "conversation.changed":
+        this.state = { ...this.state, conversationId: String(d.conversationId), reason: String(d.reason) };
+        break;
+      case "title.changed":
+        this.state = { ...this.state, title: typeof d.title === "string" ? d.title : null };
+        break;
+      case "attention.requested":
+        this.#attention.set(String(d.key), { kind: d.kind === "approval" ? "approval" : "question", since: Date.parse(String(d.since)) || Date.now() });
+        this.state = { ...this.state, attention: this.#oldest() };
+        break;
+      case "attention.resolved":
+        this.#attention.delete(String(d.key));
+        this.state = { ...this.state, attention: this.#oldest() };
+        break;
+      case "ready.changed":
+        this.state = { ...this.state, ready: d.ready === true };
+        break;
+      default:
+        return;
+    }
+    this.#opts.onChange(this.state);
+  }
+}

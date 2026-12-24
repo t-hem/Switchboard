@@ -206,7 +206,12 @@ availability can never disagree with what actually launches. They live here, not
 machine while the integration lands: `{"bridge": {"enabled": true}}`. The adapters come from the
 `harness-bridge` package that Switchboard installs. `adapterRoots` adds absolute directories of
 further adapters. With it on, `/health` lists the adapters and, per agent, the adapter that claims
-its executable together with that adapter's probe. The integration steps are tracked in the
+its executable together with that adapter's probe. Operator sessions (not task launches or initial prompts)
+of an agent whose adapter offers `launch` start through the adapter's launch plan. Switchboard
+connects to the session's binding as its owner and takes conversation, title and attention from
+it in place of the title-observer and attention files. The binding's socket and state live in
+`$XDG_RUNTIME_DIR/switchboard-bridge-<uid>/` and `~/.switchboard/bridge/<session>/`. After a
+restart, the daemon reconnects to the bindings of sessions tmux kept running. The integration steps are tracked in the
 Bridge repo's `PROGRESS.md`.
 
 ### `agents.json` — fleet-wide, synced between hosts by the client

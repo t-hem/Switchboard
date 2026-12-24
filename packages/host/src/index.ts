@@ -32,6 +32,7 @@ async function main(): Promise<void> {
   // Harness Bridge: opt-in per machine (host.json "bridge": {"enabled": true}) while it lands.
   const bridge = config.bridge?.enabled ? new BridgeAdapters(() => registry.env, config.bridge.adapterRoots ?? []) : undefined;
   if (bridge) console.log(`[bridge] adapters: ${bridge.discovery.adapters.map((a) => a.manifest.id).join(", ") || "none"}`);
+  if (bridge) sessions.useBridge(bridge);
   const app = await buildServer({
     hostConfig: config,
     registry,

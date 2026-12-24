@@ -1,0 +1,107 @@
+// Operator sessions launched through a Harness Bridge adapter: the real sample adapter and its
+// synthetic harness, spawned by a pipe backend. The daemon side connects as owner and applies
+// the binding's conversation and attention to the session.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sb-bridge-s-"));
+process.env.SWITCHBOARD_DIR = dir;
+process.env.XDG_RUNTIME_DIR = path.join(dir, "run");
+fs.mkdirSync(process.env.XDG_RUNTIME_DIR, { mode: 0o700 });
+
+const { SessionManager } = await import("../src/sessions.ts");
+const { BridgeAdapters, bundledAdapterRoot } = await import("../src/bridge/adapters.ts");
+import type { SessionBackend, SessionHandle, SpawnRequest } from "../src/backends/types.ts";
+
+const harness = path.join(bundledAdapterRoot(), "sample", "fake-harness", "sample-harness");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until<T>(fn: () => T | undefined | null | false, ms = 5000): Promise<T> {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const v = fn(); if (v) return v; }
+  throw new Error("timed out");
+}
+
+function pipeBackend() {
+  const created: SpawnRequest[] = [];
+  const backend: SessionBackend = {
+    name: "direct", persistent: false,
+    create(r) {
+      created.push(r);
+      const child = spawn(r.executable, r.args, { env: r.env, stdio: ["pipe", "pipe", "inherit"] });
+      const handle: SessionHandle = {
+        pid: child.pid!,
+        onData: (cb) => child.stdout!.on("data", cb),
+        onExit: (cb) => child.on("exit", (code) => cb(code)),
+        write: (d) => child.stdin!.write(d),
+        resize: () => undefined,
+        signal: (force) => child.kill(force ? "SIGKILL" : "SIGTERM"),
+        disconnect: () => undefined,
+      };
+      return handle;
+    },
+  };
+  return { backend, created };
+}
+
+function setup(args: string[] = []) {
+  const { backend, created } = pipeBackend();
+  const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [] };
+  const registry = { resolved: () => ({ args }), executablePath: () => harness, env: { PATH: process.env.PATH!, HOME: os.homedir(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR! }, config: { agents: {} } };
+  const sessions = new SessionManager(hostConfig as never, registry as never, { add: () => undefined, remove: () => undefined } as never, backend);
+  sessions.useBridge(new BridgeAdapters(() => registry.env as NodeJS.ProcessEnv));
+  return { sessions, created };
+}
+
+test("a Bridge launch spawns the adapter's plan and tracks the binding's conversation and attention", async () => {
+  const { sessions, created } = setup();
+  const s = await sessions.createSession({ agent: "sample", cwd: dir, idempotencyKey: "k1" });
+  try {
+    assert.equal(s.bridge?.adapter, "sample");
+    assert.ok(Buffer.byteLength(s.bridge!.socket) <= 107);
+    assert.equal(path.basename(created[0]!.executable), "bind", "the adapter's wrapper is spawned, not the harness");
+    assert.ok(fs.existsSync(s.bridge!.stateDir));
+    // The same key while running returns the same session.
+    assert.equal((await sessions.createSession({ agent: "sample", cwd: dir, idempotencyKey: "k1" })).id, s.id);
+    sessions.write(s.id, "hello\n");
+    const conv = await until(() => sessions.get(s.id)?.conversation);
+    assert.equal(conv.harness, "sample");
+    assert.match(conv.id, /^conv-/);
+    sessions.write(s.id, "/ask\n");
+    const attention = await until(() => sessions.get(s.id)?.attention);
+    assert.equal(attention.kind, "question");
+    sessions.write(s.id, "yes\n");
+    await until(() => !sessions.get(s.id)?.attention);
+    // Resuming a running conversation returns the PTY already showing it.
+    assert.equal((await sessions.createSession({ agent: "sample", cwd: dir, resume: { conversationId: conv.id } })).id, s.id);
+  } finally {
+    await sessions.kill(s.id);
+  }
+  await until(() => !fs.existsSync(s.bridge!.stateDir), 5000);
+});
+
+test("a resume goes through prepareResume and opens that conversation", async () => {
+  const { sessions } = setup();
+  const s = await sessions.createSession({ agent: "sample", cwd: dir, resume: { conversationId: "conv-00000000-aaaa" } });
+  try {
+    const conv = await until(() => sessions.get(s.id)?.conversation);
+    assert.equal(conv.id, "conv-00000000-aaaa");
+  } finally { await sessions.kill(s.id); }
+});
+
+test("a malformed conversation id is a 400 and leaves nothing behind", async () => {
+  const { sessions, created } = setup();
+  await assert.rejects(sessions.createSession({ agent: "sample", cwd: dir, resume: { conversationId: "../x" } }), (e: { status?: number }) => e.status === 400);
+  assert.equal(created.length, 0);
+  assert.deepEqual(fs.existsSync(path.join(dir, "bridge")) ? fs.readdirSync(path.join(dir, "bridge")) : [], []);
+});
+
+test("task launches and initial prompts keep the legacy path", async () => {
+  const { sessions, created } = setup();
+  const s = await sessions.createSession({ agent: "sample", cwd: dir, initialPrompt: "hi" });
+  assert.equal(s.bridge, undefined);
+  assert.equal(created[0]!.executable, harness);
+  await sessions.kill(s.id);
+});

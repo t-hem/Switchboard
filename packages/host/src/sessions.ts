@@ -17,6 +17,10 @@ import { RingBuffer } from "./ringbuffer.js";
 import { SessionDeliveries } from "./session-delivery.js";
 import { ConversationTitles, attentionFile, claudeAttentionHooks, claudeTitleHook, mergeHooks, readAttention, piTitleExtension, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
+import type { BridgeAdapters } from "./bridge/adapters.js";
+import { BridgeOwner, type BridgeState } from "./bridge/owner.js";
+import { cleanup as bridgeCleanup, prepare as bridgePrepare, type InstalledAdapter } from "harness-bridge/host";
+import { BridgeRequestError } from "harness-bridge";
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
@@ -92,7 +96,27 @@ type SessionRuntime = {
    * the prompt opened is set aside by the keystroke that closed it instead.
    */
   answeredAt: number;
+  /** The owner connection to this PTY's Bridge binding, for sessions launched through the Bridge. */
+  owner?: BridgeOwner;
 };
+
+/**
+ * Conversation keys predate the Bridge and use the old harness names, so titles saved for a
+ * conversation survive the move. Adapters not listed here key by their own id.
+ */
+const LEGACY_CONVERSATION_KEYS: Record<string, string> = { "claude-code": "claude" };
+const conversationHarness = (adapterId: string): string => LEGACY_CONVERSATION_KEYS[adapterId] ?? adapterId;
+
+/** Short enough for sun_path whatever the session id: XDG_RUNTIME_DIR or /tmp, then 0700. */
+function bridgeSocketDir(): string {
+  const base = process.env.XDG_RUNTIME_DIR && Buffer.byteLength(process.env.XDG_RUNTIME_DIR) < 60 ? process.env.XDG_RUNTIME_DIR : "/tmp";
+  const dir = path.join(base, `switchboard-bridge-${process.getuid?.() ?? "user"}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(dir);
+  if (!st.isDirectory() || (process.getuid && st.uid !== process.getuid()) || (st.mode & 0o077) !== 0)
+    throw new SessionError(`${dir} is not a private directory`, 500);
+  return dir;
+}
 
 function validateCwd(cwd: string): string {
   if (!cwd || typeof cwd !== "string") throw new SessionError("cwd is required", 400);
@@ -122,6 +146,9 @@ export class SessionManager {
   readonly #titles = new ConversationTitles(path.join(this.#dir, "conversation-titles.json"));
   /** Follow-up delivery to operator-launched PTYs; see session-delivery.ts. */
   readonly deliveries: SessionDeliveries;
+  #bridge: BridgeAdapters | null = null;
+  /** Bridge launches still preparing, by idempotency key, so a repeat waits for the first. */
+  readonly #preparing = new Map<string, Promise<Session>>();
 
   constructor(
     private readonly hostConfig: HostConfig,
@@ -132,6 +159,15 @@ export class SessionManager {
   ) {
     this.deliveries = new SessionDeliveries(hostConfig.token);
     for (const { session, handle } of backend.recover?.() ?? []) this.#register(session, handle);
+  }
+
+  /**
+   * Launch operator sessions through Harness Bridge adapters where one claims the agent's
+   * executable and can launch it. Reconnects to the bindings of recovered Bridge sessions.
+   */
+  useBridge(bridge: BridgeAdapters): void {
+    this.#bridge = bridge;
+    for (const runtime of this.#sessions.values()) this.#connectBridge(runtime);
   }
 
   /**
@@ -181,23 +217,27 @@ export class SessionManager {
     runtime.observed = stamp;
     const seen = readObservation(file);
     if (!seen) return runtime;
-    const next = { harness: seen.harness, profile: seen.profile, id: seen.id };
+    this.#applyConversation(runtime, { harness: seen.harness, profile: seen.profile, id: seen.id }, seen.source);
+    return runtime;
+  }
+
+  #applyConversation(runtime: SessionRuntime, next: NonNullable<Session["conversation"]>, source: string): void {
+    const { session } = runtime;
     const previous = session.conversation;
-    if (previous && conversationKey(previous) === conversationKey(next)) return runtime;
+    if (previous && conversationKey(previous) === conversationKey(next)) return;
     try {
       const saved = this.#titles.get(next);
       // clear/new/fork always begin a different conversation than the one that was named.
-      const fresh = ["clear", "new", "fork"].includes(seen.source);
+      const fresh = ["clear", "new", "fork"].includes(source);
       if (!previous && session.customTitle && saved === undefined && !fresh) this.#titles.set(next, session.customTitle);
       else if (saved !== undefined) session.customTitle = saved;
       else delete session.customTitle;
       session.conversation = next;
       this.backend.save?.(session);
-      console.log(`[session ${session.id}] conversation ${seen.source || "changed"}: ${next.id}${session.customTitle ? ` (title "${session.customTitle}")` : ""}`);
+      console.log(`[session ${session.id}] conversation ${source || "changed"}: ${next.id}${session.customTitle ? ` (title "${session.customTitle}")` : ""}`);
     } catch (err) {
       console.log(`[session ${session.id}] conversation title update failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    return runtime;
   }
 
   setCustomTitle(id: string, title: string | null): void {
@@ -251,7 +291,10 @@ export class SessionManager {
     const generated = session.managed ? `${session.managed.source} · ${session.managed.taskId}` : `${path.basename(session.cwd)} · ${session.agent}`;
     const explicit = session.hasLaunchLabel ?? (session.label !== generated);
     let attention: Session["attention"];
-    if (session.status === "running") {
+    if (session.status === "running" && runtime.owner) {
+      attention = runtime.owner.state.attention ?? undefined;
+      if (runtime.owner.state.title) fields = { ...fields, title: runtime.owner.state.title };
+    } else if (session.status === "running") {
       const open = readAttention(attentionFile(this.#dir, session.id));
       if (open && open.since > runtime.answeredAt) attention = open;
     }
@@ -280,13 +323,14 @@ export class SessionManager {
   liveConversation(agent: string, conversationId: string): Session | null {
     const executable = this.registry.executablePath(agent);
     const harness = executable ? titleHarness(executable) : undefined;
-    if (!harness) return null;
+    if (!harness && !this.#bridge) return null;
     for (const { session, handle } of this.backend.recover?.() ?? []) {
       if (!this.#sessions.has(session.id)) this.#register(session, handle);
     }
     for (const runtime of this.#sessions.values()) {
       const s = runtime.session;
-      if (s.status === "running" && s.agent === agent && s.conversation?.harness === harness && s.conversation.id === conversationId) return s;
+      const shown = s.bridge ? conversationHarness(s.bridge.adapter) : harness;
+      if (s.status === "running" && s.agent === agent && s.conversation && s.conversation.harness === shown && s.conversation.id === conversationId) return s;
     }
     return null;
   }
@@ -298,6 +342,145 @@ export class SessionManager {
   supportsSnapshots(id: string): boolean { return !!this.#require(id).pty.snapshot; }
 
   snapshot(id: string) { return this.#require(id).pty.snapshot?.(); }
+
+  /**
+   * Create a session, through a Harness Bridge adapter when this host enables the Bridge, an
+   * adapter claims the agent's executable and its probe offers launch (and resume, to resume).
+   * Task launches and initial prompts still take the legacy path.
+   */
+  async createSession(opts: CreateOptions): Promise<Session> {
+    const route = await this.#bridgeRoute(opts);
+    if (!route) return this.create(opts);
+    const key = opts.idempotencyKey ? validateIdempotencyKey(opts.idempotencyKey) : null;
+    // Synchronous from here to the reservation, like create(): no await between check and set.
+    if (key) {
+      const existing = this.findByIdempotencyKey(key) ;
+      if (existing) return existing;
+      const preparing = this.#preparing.get(key);
+      if (preparing) return preparing;
+    }
+    if (opts.resume) {
+      const live = this.liveConversation(opts.agent, opts.resume.conversationId);
+      if (live) return live;
+    }
+    const created = this.#createBridge(opts, route.adapter, route.executable, key);
+    if (key) {
+      this.#preparing.set(key, created);
+      void created.finally(() => this.#preparing.delete(key)).catch(() => {});
+    }
+    return created;
+  }
+
+  async #bridgeRoute(opts: CreateOptions): Promise<{ adapter: InstalledAdapter; executable: string } | null> {
+    const bridge = this.#bridge;
+    if (!bridge || opts.taskMcp || opts.managed || opts.initialPrompt !== undefined) return null;
+    const executable = this.registry.executablePath(opts.agent);
+    const adapter = executable ? bridge.forExecutable(executable) : null;
+    if (!executable || !adapter) return null;
+    const probed = await bridge.probe(executable);
+    const needs = opts.resume ? ["launch", "resume"] : ["launch"];
+    if (!probed?.installed || !needs.every((c) => probed.capabilities.includes(c))) return null;
+    return { adapter, executable };
+  }
+
+  async #createBridge(opts: CreateOptions, adapter: InstalledAdapter, executable: string, idempotencyKey: string | null): Promise<Session> {
+    if (this.#shuttingDown) throw new SessionError("Host is shutting down", 503);
+    const resolvedAgent = this.registry.resolved(opts.agent);
+    if (!resolvedAgent) throw new SessionError(`unknown agent: ${opts.agent}`, 400);
+    const cwd = validateCwd(opts.cwd);
+    if (opts.resume && !CONVERSATION_ID.test(opts.resume.conversationId))
+      throw new SessionError("conversationId must be the harness's full conversation ID", 400);
+    const id = nanoid();
+    const socket = path.join(bridgeSocketDir(), `${id}.sock`);
+    const stateDir = path.join(this.#dir, "bridge", id);
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const generation = 1;
+    const request = {
+      session: { id, generation }, executable, cwd, mode: "interactive" as const,
+      extraArgs: [...resolvedAgent.args, ...(opts.extraArgs ?? [])], binding: { socket }, stateDir,
+      ...(opts.resume && { conversationId: opts.resume.conversationId }),
+    };
+    const env = { ...(this.registry.env as Record<string, string>) };
+    let plan;
+    try {
+      plan = await bridgePrepare(adapter, request, { env });
+    } catch (err) {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+      if (err instanceof BridgeRequestError && (err.code === "invalid_input" || err.code === "unsupported" || err.code === "unverified"))
+        throw new SessionError(`${adapter.manifest.id}: ${err.message}`, 400);
+      throw new SessionError(`${adapter.manifest.id} could not prepare the launch: ${err instanceof Error ? err.message : String(err)}`, 502);
+    }
+    if (this.#shuttingDown) { fs.rmSync(stateDir, { recursive: true, force: true }); throw new SessionError("Host is shutting down", 503); }
+    Object.assign(env, plan.env ?? {});
+    for (const name of plan.unsetEnv ?? []) delete env[name];
+    const session: Session = {
+      id,
+      agent: opts.agent,
+      cwd,
+      hasLaunchLabel: Boolean(opts.label?.trim()),
+      label: opts.label?.trim() || `${path.basename(cwd)} · ${opts.agent}`,
+      status: "running",
+      exitCode: null,
+      pid: 0,
+      cols: clampDimension(opts.cols, DEFAULT_COLS),
+      rows: clampDimension(opts.rows, DEFAULT_ROWS),
+      createdAt: Date.now(),
+      lastOutputAt: Date.now(),
+      idempotencyKey,
+      ...(opts.resume && { resume: { conversationId: opts.resume.conversationId } }),
+      bridge: { adapter: adapter.manifest.id, socket, stateDir, generation },
+    };
+    this.#bridgeCleanups.set(id, { adapter, cleanup: plan.cleanup ?? {} });
+    let child: SessionHandle;
+    try {
+      child = this.backend.create({ session, executable: plan.argv[0]!, args: plan.argv.slice(1), env });
+    } catch (err) {
+      this.#bridgeCleanups.delete(id);
+      fs.rmSync(stateDir, { recursive: true, force: true });
+      for (const recovered of this.backend.recover?.() ?? []) {
+        if (!this.#sessions.has(recovered.session.id)) this.#register(recovered.session, recovered.handle);
+      }
+      throw err;
+    }
+    session.pid = child.pid;
+    this.#register(session, child);
+    console.log(`[session ${id}] spawned ${opts.agent} through bridge adapter ${adapter.manifest.id} (pid ${child.pid}) in ${cwd}`);
+    return session;
+  }
+
+  /** Cleanup instructions from each Bridge launch plan, run when the PTY exits. */
+  readonly #bridgeCleanups = new Map<string, { adapter: InstalledAdapter; cleanup: Record<string, unknown> }>();
+
+  #connectBridge(runtime: SessionRuntime): void {
+    const { session } = runtime;
+    if (!session.bridge || runtime.owner || session.status !== "running") return;
+    const adapterId = session.bridge.adapter;
+    runtime.owner = new BridgeOwner({
+      socket: session.bridge.socket,
+      label: `session ${session.id}`,
+      alive: () => session.status === "running",
+      onChange: (state: BridgeState) => {
+        if (state.conversationId)
+          this.#applyConversation(runtime, { harness: conversationHarness(adapterId), profile: state.profile ?? "", id: state.conversationId }, state.reason ?? "");
+      },
+    });
+  }
+
+  #finishBridge(runtime: SessionRuntime): void {
+    const { session } = runtime;
+    runtime.owner?.close();
+    runtime.owner = undefined;
+    if (!session.bridge) return;
+    const { stateDir } = session.bridge;
+    const pending = this.#bridgeCleanups.get(session.id);
+    this.#bridgeCleanups.delete(session.id);
+    const adapter = pending?.adapter ?? this.#bridge?.discovery.byId(session.bridge.adapter) ?? null;
+    const done = () => { fs.rmSync(stateDir, { recursive: true, force: true }); fs.rmSync(session.bridge!.socket, { force: true }); };
+    if (!adapter) return done();
+    bridgeCleanup(adapter, { cleanup: pending?.cleanup ?? {}, stateDir }, { env: this.registry.env })
+      .catch((err: unknown) => console.log(`[session ${session.id}] bridge cleanup failed: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(done);
+  }
 
   create(opts: CreateOptions): Session {
     if (this.#shuttingDown) throw new SessionError("Host is shutting down", 503);
@@ -447,6 +630,7 @@ export class SessionManager {
     };
     this.#sessions.set(id, runtime);
     if (session.status === "exited") this.recordExit?.(session);
+    if (this.#bridge) this.#connectBridge(runtime);
     if (!this.backend.persistent) this.ledger.add({ id, pid: child.pid, agent: session.agent, cwd: session.cwd, startedAt: session.createdAt });
 
     child.onData((data) => {
@@ -471,6 +655,7 @@ export class SessionManager {
       if (!this.backend.persistent) this.ledger.remove(id);
       this.backend.save?.(session);
       this.deliveries.close(id);
+      this.#finishBridge(runtime);
       // The conversation's title stays in the map; only this PTY's report files go.
       for (const f of [observerFile(this.#dir, id), observerFile(this.#dir, id).replace(/\.json$/, ".settings.json"), attentionFile(this.#dir, id)])
         fs.rmSync(f, { force: true });
@@ -493,7 +678,11 @@ export class SessionManager {
     const runtime = this.#require(id);
     if (runtime.session.status !== "running") return;
     // Enter, a lone Esc or a number key closes a Claude dialog; arrows and typing do not.
-    if (runtime.session.conversation?.harness === "claude" && (data.includes("\r") || data === "\x1b" || /^[1-9]$/.test(data)))
+    const client = runtime.owner?.client;
+    if (client) {
+      // The binding decides what keystrokes mean (e.g. one that answers a dialog).
+      if (client.has("observeInput")) client.observeInput(Buffer.from(data)).catch(() => {});
+    } else if (runtime.session.conversation?.harness === "claude" && (data.includes("\r") || data === "\x1b" || /^[1-9]$/.test(data)))
       runtime.answeredAt = Date.now();
     runtime.pty.write(data);
   }
