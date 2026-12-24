@@ -114,6 +114,22 @@ export function SessionList({
             {host?.status === "ok" && rows.length === 0 && (
               <p className="px-4 py-3 text-sm text-neutral-600">No sessions.</p>
             )}
+            {host?.status === "ok" && host.keep?.filter((k) => k.state !== "running").map((k) => (
+              <div key={k.conversationId} className="flex items-center gap-2 px-4 py-1.5 text-xs text-neutral-400">
+                <span>📌</span>
+                <span className="min-w-0 flex-1 truncate" title={`${k.cwd} · ${k.conversationId}`}>
+                  {k.label ?? `${folderLabel(k.cwd)} · ${k.agent}`}{" "}
+                  <span className={k.state === "failed" ? "text-red-400" : "text-amber-400"}>{k.state}</span>
+                  {k.detail ? ` · ${k.detail}` : ""}
+                </span>
+                <button type="button" className="shrink-0 rounded px-1.5 py-0.5 hover:bg-neutral-800" title="Stop keeping this conversation active"
+                  onClick={() => void api.stopKeepingActive(host.entry, k.conversationId).finally(onChanged)}>remove</button>
+                {k.state === "failed" && (
+                  <button type="button" className="shrink-0 rounded px-1.5 py-0.5 hover:bg-neutral-800" title="Try reopening it again"
+                    onClick={() => void api.keepActive(host.entry, k.conversationId, { harness: k.harness, agent: k.agent, cwd: k.cwd, ...(k.label && { label: k.label }) }).finally(onChanged)}>retry</button>
+                )}
+              </div>
+            ))}
             {rows.map((row) => {
               const { session, hostId } = row;
               const key = rowKey(row);
@@ -176,6 +192,27 @@ export function SessionList({
                   </button>
                   {reachable && (
                     <>
+                      {state.keep && session.status === "running" && session.conversation && !session.managed && (() => {
+                        const conv = session.conversation;
+                        const kept = state.keep.find((k) => k.sessionId === session.id || (k.conversationId === conv.id && k.harness === conv.harness));
+                        return (
+                          <button type="button" aria-pressed={!!kept}
+                            title={kept ? `Kept active (${kept.state}${kept.detail ? `: ${kept.detail}` : ""}). Click to stop keeping it active; the session keeps running.`
+                              : "Keep active: reopen this conversation whenever it is not running"}
+                            aria-label={`${kept ? "Stop keeping" : "Keep"} ${sessionTitle(session)} active`}
+                            className={`shrink-0 rounded p-1.5 text-xs hover:bg-neutral-800 ${kept ? "" : "opacity-30 hover:opacity-80"}`}
+                            onClick={async () => {
+                              setRenameError("");
+                              try {
+                                if (kept) await api.stopKeepingActive(state.entry, kept.conversationId);
+                                else await api.keepActive(state.entry, conv.id, { harness: conv.harness, agent: session.agent, cwd: session.cwd, label: sessionTitle(session) });
+                                onChanged();
+                              } catch (err) {
+                                setRenameError(err instanceof Error ? err.message : "Could not change keep active");
+                              }
+                            }}>📌</button>
+                        );
+                      })()}
                       <button type="button" title="Edit session title" aria-label={`Edit title for ${sessionTitle(session)}`}
                         className="shrink-0 rounded p-1.5 text-neutral-400 hover:bg-neutral-800"
                         onClick={async () => {

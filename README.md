@@ -242,7 +242,9 @@ loop, host by host). The catalog lives in `~/.switchboard/keep-active.json` and 
 Every 5 seconds (starting 20 seconds after startup, so recovered sessions report their
 conversations first) an entry with no running session showing its conversation is resumed. A kept
 session that moves to a new conversation (`/clear`, compaction) is followed. Failed restores back
-off from 15 seconds to 10 minutes and stop after five attempts. The integration steps are tracked in the
+off from 15 seconds to 10 minutes and stop after five attempts. In the web client, the 📌 on a running session
+toggles keep active for its conversation; kept conversations that are not running are listed under
+their host with their state and reason, and a `failed` one can be retried there. The integration steps are tracked in the
 Bridge repo's `PROGRESS.md`.
 
 ### `agents.json` — fleet-wide, synced between hosts by the client

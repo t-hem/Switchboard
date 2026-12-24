@@ -11,6 +11,7 @@ function initialState(entry: HostEntry): HostState {
     health: null,
     sessions: [],
     orphans: [],
+    keep: null,
     lastSeenAt: null,
     error: null,
   };
@@ -33,10 +34,11 @@ export function useFleet(hosts: HostEntry[]): {
   hostsRef.current = hosts;
 
   const pollHost = useCallback(async (entry: HostEntry): Promise<void> => {
-    const [health, sessions, orphans] = await Promise.allSettled([
+    const [health, sessions, orphans, keep] = await Promise.allSettled([
       api.health(entry),
       api.sessions(entry),
       api.orphans(entry),
+      api.keepList(entry),
     ]);
 
     setStates((prev) => {
@@ -66,6 +68,9 @@ export function useFleet(hosts: HostEntry[]): {
         health: health.value,
         sessions: sessions.status === "fulfilled" ? sessions.value : current.sessions,
         orphans: orphans.status === "fulfilled" ? orphans.value : [],
+        // A 404 means no keep-active support; any other failure keeps what was last seen.
+        keep: keep.status === "fulfilled" ? keep.value
+          : keep.reason instanceof HttpError && keep.reason.status === 404 ? null : current.keep,
         lastSeenAt: Date.now(),
         error: unauthorized ? "token rejected" : null,
       });

@@ -25,6 +25,8 @@ export type Session = {
   delivery?: "codex-v1" | "vibe-v1" | "bridge-v1";
   /** The saved conversation this PTY was launched to resume. */
   resume?: { conversationId: string };
+  /** The harness conversation last reported in this PTY. */
+  conversation?: { harness: string; profile: string; id: string };
   backend?: "direct" | "tmux";
   recovery?: string;
   /** An approval or question the harness is waiting on the operator to answer. */
@@ -121,12 +123,20 @@ export type ClaimResult = { claimant: Claimant; evicted: Claimant | null };
 /** Why a host is not usable right now — the client must tell these apart. */
 export type HostStatus = "ok" | "unauthorized" | "offline" | "checking";
 
+/** A conversation the host keeps active (GET /bridge/persistence). */
+export type KeepEntry = {
+  conversationId: string; harness: string; agent: string; cwd: string; label?: string;
+  state: "running" | "restoring" | "waiting" | "failed"; detail?: string; sessionId?: string;
+};
+
 export type HostState = {
   entry: HostEntry;
   status: HostStatus;
   health: Health | null;
   sessions: Session[];
   orphans: Orphan[];
+  /** Kept-active conversations; null where the host has no keep-active support (no Bridge). */
+  keep: KeepEntry[] | null;
   lastSeenAt: number | null;
   error: string | null;
 };

@@ -7,6 +7,7 @@ import type {
   Orphan,
   OrphanKillResult,
   DeliveryCheckRun,
+  KeepEntry,
   Session,
 } from "../types.ts";
 
@@ -98,6 +99,12 @@ export const api = {
 
   setSessionTitle: (entry: HostEntry, id: string, title: string | null): Promise<void> =>
     request(entry, `/sessions/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({title}) }),
+
+  keepList: (entry: HostEntry): Promise<KeepEntry[]> => request(entry, "/bridge/persistence"),
+  keepActive: (entry: HostEntry, conversationId: string, body: { harness: string; agent: string; cwd: string; label?: string }): Promise<KeepEntry> =>
+    request(entry, `/bridge/persistence/${encodeURIComponent(conversationId)}`, { method: "PUT", body: JSON.stringify(body) }),
+  stopKeepingActive: (entry: HostEntry, conversationId: string): Promise<void> =>
+    request(entry, `/bridge/persistence/${encodeURIComponent(conversationId)}`, { method: "DELETE" }),
 
   killSession: (entry: HostEntry, id: string): Promise<void> =>
     request(entry, `/sessions/${id}`, { method: "DELETE" }),
