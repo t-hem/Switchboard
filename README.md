@@ -210,7 +210,8 @@ connects to the session's binding as its owner and takes conversation, title and
 it in place of the title-observer and attention files. The binding's socket and state live in
 `$XDG_RUNTIME_DIR/switchboard-bridge-<uid>/` and `~/.switchboard/bridge/<session>/`. After a
 restart, the daemon reconnects to the bindings of sessions tmux kept running. `"tasks": true` also makes this
-host take task launches through the Bridge (delivery `bridge-v1`). The controller sends the
+host take task launches through the Bridge (delivery `bridge-v1`); without it the worker refuses
+them with `400`, whoever sends them. The controller sends the
 initial prompt and every follow-up as binding deliveries, through the worker's
 `POST /sessions/:id/deliveries`. MCP servers get the task token from the tmux start gate as
 `SWITCHBOARD_MCP_AUTHORIZATION`, so it never appears in argv. Launches that restrict `tools`
@@ -471,6 +472,13 @@ packages/host   Node 22 + TypeScript daemon (Fastify, node-pty)
   src/platform/       ProcessOps: spawn argv, kill a pty, kill by pid, process identity
     posix.ts win32.ts   one implementation each, chosen once at load
   src/server.ts       REST + WebSocket
+  src/backends/       session backends: direct PTYs, or tmux-held sessions that outlive the daemon
+  src/bridge/         Harness Bridge: adapter discovery and probes, the owner connection to each
+                      session's binding, the remote proxy for subscribers
+  src/persistence.ts  keep-active: reopen pinned conversations, restart all pinned on a host
+  src/session-delivery.ts  follow-up prompts to a session through its binding
+  src/titles.ts       user titles saved per conversation
+  src/tasks/          task intake, routing, dispatch to workers, result MCP, task store
   acceptance/         harnesses for the manual acceptance steps
 
 packages/web    React + Vite + Tailwind static client (xterm.js)

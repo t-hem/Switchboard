@@ -26,6 +26,7 @@ export class BridgeAdapters {
   readonly discovery: Discovery;
   readonly #env: () => NodeJS.ProcessEnv;
   readonly #probes = new Map<string, { stamp: string; result: Promise<BridgeProbe> }>();
+  readonly #missingNamed = new Set<string>();
 
   /** env: the agent environment (PATH and all), the same one spawns use. */
   constructor(env: () => NodeJS.ProcessEnv, extraRoots: string[] = []) {
@@ -40,7 +41,11 @@ export class BridgeAdapters {
    * that wraps a harness under another name (agents.json "adapter") names its adapter instead.
    */
   forExecutable(executable: string, adapterId?: string): InstalledAdapter | null {
-    if (adapterId) return this.discovery.adapters.find((a) => a.manifest.id === adapterId) ?? null;
+    if (adapterId) {
+      const named = this.discovery.adapters.find((a) => a.manifest.id === adapterId) ?? null;
+      if (!named && !this.#missingNamed.has(adapterId)) this.#missingNamed.add(adapterId), console.log(`[bridge] agents.json names adapter "${adapterId}" for ${executable}, but no such adapter is installed; launching without the Bridge`);
+      return named;
+    }
     return this.discovery.forExecutable(executable);
   }
 

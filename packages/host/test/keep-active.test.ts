@@ -177,3 +177,17 @@ test("restart route takes the host token only", async (t) => {
   assert.equal(ok.statusCode, 200);
   assert.deepEqual(ok.json(), []);
 });
+
+test("restart reports a session that ended on its own meanwhile as restarting, and restores it", async () => {
+  const f = fakeSessions();
+  const keep = new KeepActive(path.join(dir, "r2.json"), f.api, () => true);
+  f.list.push({ id: "gone", agent: "claude", cwd: dir, status: "running", conversation: { harness: "claude", profile: "", id: conv } } as unknown as Session);
+  keep.put(parseKeep(conv, entry));
+  const results = await keep.restart(async (id) => {
+    f.list.find((s) => s.id === id)!.status = "exited";
+    throw Object.assign(new Error("Unknown session"), { status: 404 });
+  });
+  await settle();
+  assert.equal(results[0]!.result, "restarting");
+  assert.equal(f.launches.at(-1)?.resume?.conversationId, conv);
+});

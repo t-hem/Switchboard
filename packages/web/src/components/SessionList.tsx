@@ -1,5 +1,5 @@
 import { sessionTitle } from "../state/sessionTitle.ts";
-import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { api } from "../api/client.ts";
 import { relativeTime } from "../state/relativeTime.ts";
@@ -45,6 +45,7 @@ export function SessionList({
   // killing a live agent throws away however long it has been working, and once a
   // session is removed from the map nothing in the daemon remembers it.
   const [arming, setArming] = useState<string | null>(null);
+  useDisarmOutside(arming !== null, (target) => !!target.closest(`[data-arm-id="${arming}"]`), () => setArming(null));
 
   const [renameError, setRenameError] = useState("");
   const { ordered, move } = useSessionOrder(merged, states);
@@ -108,10 +109,10 @@ export function SessionList({
                   {k.detail ? ` · ${k.detail}` : ""}
                 </span>
                 <button type="button" className="shrink-0 rounded px-1.5 py-0.5 hover:bg-neutral-800" title="Stop keeping this conversation active"
-                  onClick={() => void api.stopKeepingActive(host.entry, k.conversationId).finally(onChanged)}>remove</button>
+                  onClick={() => { setRenameError(""); void api.stopKeepingActive(host.entry, k.conversationId).catch((err: unknown) => setRenameError(err instanceof Error ? err.message : "Could not stop keeping it active")).finally(onChanged); }}>remove</button>
                 {k.state === "failed" && (
                   <button type="button" className="shrink-0 rounded px-1.5 py-0.5 hover:bg-neutral-800" title="Try reopening it again"
-                    onClick={() => void api.keepActive(host.entry, k.conversationId, { harness: k.harness, agent: k.agent, cwd: k.cwd, ...(k.label && { label: k.label }) }).finally(onChanged)}>retry</button>
+                    onClick={() => { setRenameError(""); void api.keepActive(host.entry, k.conversationId, { harness: k.harness, agent: k.agent, cwd: k.cwd, ...(k.label && { label: k.label }) }).catch((err: unknown) => setRenameError(err instanceof Error ? err.message : "Could not retry")).finally(onChanged); }}>retry</button>
                 )}
               </div>
             ))}
@@ -213,6 +214,7 @@ export function SessionList({
                       <span
                         role="button"
                         tabIndex={0}
+                        data-arm-id={session.id}
                         title={session.status === "exited" ? "Remove from the list" : "Kill this session"}
                         className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
                           armed ? "bg-red-900/60 text-red-200 hover:bg-red-900" : "text-neutral-400 hover:bg-neutral-800 hover:text-red-400"
@@ -272,6 +274,8 @@ function HostHeader({
   const kept = state.keep?.length ?? 0;
   // Two clicks, like ✕: the first arms, the second ends every pinned session on the host.
   const [phase, setPhase] = useState<"idle" | "armed" | "busy">("idle");
+  const restartButton = useRef<HTMLButtonElement>(null);
+  useDisarmOutside(phase === "armed", (target) => restartButton.current?.contains(target) === true, () => setPhase((p) => (p === "armed" ? "idle" : p)));
   const [outcome, setOutcome] = useState<string | null>(null);
   const restart = async () => {
     setPhase("busy");
@@ -299,6 +303,7 @@ function HostHeader({
       {outcome && <span role="alert" className="truncate text-[11px] text-red-400" title={outcome}>{outcome}</span>}
       {state.status === "ok" && kept > 0 && (
         <button
+          ref={restartButton}
           onClick={() => (phase === "armed" ? void restart() : phase === "idle" && setPhase("armed"))}
           onBlur={() => setPhase((p) => (p === "armed" ? "idle" : p))}
           onKeyDown={(e) => { if (e.key === "Escape") setPhase((p) => (p === "armed" ? "idle" : p)); }}
@@ -338,4 +343,21 @@ function HostBadge({ state, now }: { state: HostState; now: number }) {
       {state.lastSeenAt !== null && ` · last seen ${relativeTime(state.lastSeenAt, now)}`}
     </span>
   );
+}
+
+/**
+ * Disarms a two-click control when the pointer goes down anywhere else. Blur alone is not enough:
+ * Safari does not focus a button on click, so it never blurs.
+ */
+function useDisarmOutside(active: boolean, inside: (target: Element) => boolean, disarm: () => void): void {
+  const latest = useRef({ inside, disarm });
+  latest.current = { inside, disarm };
+  useEffect(() => {
+    if (!active) return;
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !latest.current.inside(e.target)) latest.current.disarm();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [active]);
 }

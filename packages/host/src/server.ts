@@ -491,7 +491,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     }
 
     api.get<{Params:{attempt:string}}>("/managed-exits/:attempt",async(req,reply)=>deps.exits?.exit(req.params.attempt)??reply.code(404).send({error:"No confirmed exit"}));
-    api.get("/sessions", async (): Promise<Session[]> => deps.sessions.list());
+    api.get("/sessions", async (): Promise<PublicSession[]> => deps.sessions.list().map(publicSession));
 
     api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply) => {
       if(req.intakeSession && taskStore) return submission(req,reply,taskStore);
@@ -556,13 +556,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         resume,
       });
       void reply.code(201);
-      return session;
+      return publicSession(session);
     });
 
-    api.get<{ Params: IdParams }>("/sessions/:id", async (req): Promise<Session> => {
+    api.get<{ Params: IdParams }>("/sessions/:id", async (req): Promise<PublicSession> => {
       const session = deps.sessions.get(req.params.id);
       if (!session) throw new SessionError(`unknown session: ${req.params.id}`, 404);
-      return session;
+      return publicSession(session);
     });
 
     api.put<{ Params: IdParams }>("/sessions/:id/title", async (req, reply) => {
@@ -643,4 +643,17 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   return app;
+}
+
+/**
+ * A session as the HTTP API shows it. The binding socket and state directory are local paths for
+ * this daemon (and, through the Bridge registry, local subscribers), so they stay off the wire
+ * just as /bridge/sessions leaves them out.
+ */
+type PublicSession = Omit<Session, "bridge"> & { bridge?: { adapter: string; generation: number } };
+
+function publicSession(session: Session): PublicSession {
+  if (!session.bridge) return session;
+  const { adapter, generation } = session.bridge;
+  return { ...session, bridge: { adapter, generation } };
 }

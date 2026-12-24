@@ -15,6 +15,7 @@ fs.mkdirSync(process.env.XDG_RUNTIME_DIR, { mode: 0o700 });
 
 const { SessionManager } = await import("../src/sessions.ts");
 const { BridgeAdapters, bundledAdapterRoot } = await import("../src/bridge/adapters.ts");
+const { discoverAdapters } = await import("harness-bridge/host");
 import type { SessionBackend, SessionHandle, SpawnRequest } from "../src/backends/types.ts";
 
 const harness = path.join(bundledAdapterRoot(), "sample", "fake-harness", "sample-harness");
@@ -48,7 +49,7 @@ function pipeBackend() {
 
 function setup(args: string[] = []) {
   const { backend, created } = pipeBackend();
-  const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [] };
+  const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [], bridge: { enabled: true, tasks: true } };
   const registry = { resolved: () => ({ args }), executablePath: () => harness, env: { PATH: process.env.PATH!, HOME: os.homedir(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR! }, config: { agents: {} } };
   const sessions = new SessionManager(hostConfig as never, registry as never, { add: () => undefined, remove: () => undefined } as never, backend);
   sessions.useBridge(new BridgeAdapters(() => registry.env as NodeJS.ProcessEnv));
@@ -123,25 +124,26 @@ test("an initial prompt is refused: the first prompt is a delivery", async () =>
 });
 
 /** A minimal adapter that records its launch request and plans the harness itself (a sleep). */
-function fakeMcpAdapter(root: string) {
-  const dir = path.join(root, "fakemcp");
+function fakeMcpAdapter(root: string, id = "fakemcp", caps = ["launch", "deliver", "mcp"]) {
+  const dir = path.join(root, id);
+  const capsJson = JSON.stringify(caps);
   fs.mkdirSync(path.join(dir, "checks"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ id: "fakemcp", name: "Fake", revision: 1, entry: "./adapter",
-    executables: ["fakemcp-harness"], platforms: ["linux"], capabilities: ["launch", "deliver", "mcp"],
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ id, name: "Fake", revision: 1, entry: "./adapter",
+    executables: [id + "-harness"], platforms: ["linux"], capabilities: caps,
     checks: [{ id: "noop", entry: "./checks/noop", gates: ["deliver"] }] }));
   fs.writeFileSync(path.join(dir, "checks", "noop"), "#!/bin/sh\necho '{\"ok\":true,\"result\":{\"result\":\"pass\"}}'\n", { mode: 0o755 });
   fs.writeFileSync(path.join(dir, "adapter"), `#!${process.execPath}
 let input = ""; process.stdin.on("data", (d) => (input += d)); process.stdin.on("end", () => {
   const op = process.argv[2], req = input ? JSON.parse(input) : {};
   const out = (result) => process.stdout.write(JSON.stringify({ ok: true, result }) + "\\n");
-  if (op === "describe") return out({ id: "fakemcp", revision: 1, capabilities: ["launch", "deliver", "mcp"] });
-  if (op === "probe") return out({ installed: true, version: "1.0.0", capabilities: ["launch", "deliver", "mcp"] });
+  if (op === "describe") return out({ id: "${id}", revision: 1, capabilities: ${capsJson} });
+  if (op === "probe") return out({ installed: true, version: "1.0.0", capabilities: ${capsJson} });
   if (op === "cleanup") return out({});
   require("fs").writeFileSync(req.stateDir + "/request.json", input);
-  out({ argv: [req.executable, "30"], env: {}, cleanup: {}, capabilities: ["launch", "deliver", "mcp"] });
+  out({ argv: [req.executable, "30"], env: {}, cleanup: {}, capabilities: ${capsJson} });
 });
 `, { mode: 0o755 });
-  const harness = path.join(root, "bin", "fakemcp-harness");
+  const harness = path.join(root, "bin", id + "-harness");
   fs.mkdirSync(path.dirname(harness), { recursive: true });
   fs.writeFileSync(harness, "#!/bin/sh\nexec sleep \"$1\"\n", { mode: 0o755 });
   return harness;
@@ -151,7 +153,7 @@ test("a bridge-v1 task launch is managed, carries MCP servers by SecretRef and h
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sb-fakemcp-"));
   const fake = fakeMcpAdapter(root);
   const { backend, created } = pipeBackend();
-  const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [] };
+  const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [], bridge: { enabled: true, tasks: true } };
   const registry = { resolved: () => ({ args: [] }), executablePath: () => fake, env: { PATH: process.env.PATH!, HOME: os.homedir() }, config: { agents: {} } };
   const sessions = new SessionManager(hostConfig as never, registry as never, { add: () => undefined, remove: () => undefined } as never, backend);
   sessions.useBridge(new BridgeAdapters(() => registry.env as NodeJS.ProcessEnv, [root]));
@@ -173,6 +175,50 @@ test("a bridge-v1 task launch is managed, carries MCP servers by SecretRef and h
     await assert.rejects(sessions.createSession({ agent: "fake", cwd: dir, managed: { source: "app", taskId: "t2", kind: "temporary" },
       taskMcp: { delivery: "pi-v1" as never, token, servers: [] } }), (e: { status?: number }) => e.status === 400);
   } finally { await sessions.kill(s.id); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+/** onlyRoot: discover only the fake adapters, so a fake "pi" is not shadowed by the bundled one. */
+function taskManager(fake: string, root: string, tasks = true, onlyRoot = false) {
+  const { backend } = pipeBackend();
+  const hostConfig = { port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [], bridge: { enabled: true, tasks } };
+  const registry = { resolved: () => ({ args: [] }), executablePath: () => fake, env: { PATH: process.env.PATH!, HOME: os.homedir() }, config: { agents: {} } };
+  const sessions = new SessionManager(hostConfig as never, registry as never, { add: () => undefined, remove: () => undefined } as never, backend);
+  const adapters = new BridgeAdapters(() => registry.env as NodeJS.ProcessEnv, [root]);
+  if (onlyRoot) Object.defineProperty(adapters, "discovery", { value: discoverAdapters([root]) });
+  sessions.useBridge(adapters);
+  return sessions;
+}
+
+test("a Pi task with a tool list asks for toolPolicy with Bridge tool names", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sb-fakepi-"));
+  const sessions = taskManager(fakeMcpAdapter(root, "pi", ["launch", "deliver", "mcp", "toolPolicy"]), root, true, true);
+  const s = await sessions.createSession({ agent: "pi", cwd: dir, idempotencyKey: "task-pi",
+    managed: { source: "app", taskId: "tp", kind: "temporary" },
+    taskMcp: { delivery: "bridge-v1", token: "x".repeat(43), tools: ["report_result"], servers: [{ name: "job-finder", url: "http://c/task-mcp/jf" }] } });
+  try {
+    const req = JSON.parse(fs.readFileSync(path.join(s.bridge!.stateDir, "request.json"), "utf8"));
+    assert.deepEqual(req.toolPolicy, { allow: ["job-finder.report_result"] });
+    assert.ok(req.required.includes("toolPolicy"));
+  } finally { await sessions.kill(s.id); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a Pi task with a tool list is refused when the adapter has no toolPolicy", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sb-fakepi-"));
+  const sessions = taskManager(fakeMcpAdapter(root, "pi"), root, true, true);
+  try {
+    await assert.rejects(sessions.createSession({ agent: "pi", cwd: dir, managed: { source: "app", taskId: "tq", kind: "temporary" },
+      taskMcp: { delivery: "bridge-v1", token: "x".repeat(43), tools: ["report_result"], servers: [{ name: "s", url: "http://c/s" }] } }),
+      (e: { status?: number }) => e.status === 400);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a worker without host.json bridge.tasks refuses task launches", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sb-fakemcp-"));
+  const sessions = taskManager(fakeMcpAdapter(root), root, false);
+  try {
+    await assert.rejects(sessions.createSession({ agent: "fake", cwd: dir, managed: { source: "app", taskId: "tn", kind: "temporary" },
+      taskMcp: { delivery: "bridge-v1", token: "x".repeat(43), servers: [] } }), /bridge\.tasks/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test("bridge-v1 is refused for an adapter without mcp (the sample)", async () => {

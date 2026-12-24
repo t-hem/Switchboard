@@ -139,6 +139,18 @@ export function toolPolicyFor(adapterId: string, binding: { tools?: string[]; se
   return { allow: binding.servers.flatMap((s) => binding.tools!.map((t) => `${s.name}.${t}`)) };
 }
 
+/**
+ * The user title a PTY shows after its binding reports a conversation. A changed conversation
+ * shows its saved title, or none. The first report instead adopts the PTY's current title for
+ * that conversation (adopt: save it), unless the conversation already has one saved or the
+ * report is clear/new/fork, which always begin a different conversation than the one named.
+ */
+export function conversationTitle(o: { first: boolean; current: string | undefined; saved: string | undefined; source: string }): { title: string | undefined; adopt?: string } {
+  const fresh = ["clear", "new", "fork"].includes(o.source);
+  if (o.first && o.current && o.saved === undefined && !fresh) return { title: o.current, adopt: o.current };
+  return { title: o.saved };
+}
+
 export class SessionManager {
   readonly #sessions = new Map<string, SessionRuntime>();
   #shuttingDown = false;
@@ -208,12 +220,10 @@ export class SessionManager {
     const previous = session.conversation;
     if (previous && conversationKey(previous) === conversationKey(next)) return;
     try {
-      const saved = this.#titles.get(next);
-      // clear/new/fork always begin a different conversation than the one that was named.
-      const fresh = ["clear", "new", "fork"].includes(source);
-      if (!previous && session.customTitle && saved === undefined && !fresh) this.#titles.set(next, session.customTitle);
-      else if (saved !== undefined) session.customTitle = saved;
-      else delete session.customTitle;
+      const decided = conversationTitle({ first: !previous, current: session.customTitle, saved: this.#titles.get(next), source });
+      if (decided.adopt) this.#titles.set(next, decided.adopt);
+      if (decided.title === undefined) delete session.customTitle;
+      else session.customTitle = decided.title;
       session.conversation = next;
       this.backend.save?.(session);
       console.log(`[session ${session.id}] conversation ${source || "changed"}: ${next.id}${session.customTitle ? ` (title "${session.customTitle}")` : ""}`);
@@ -363,6 +373,7 @@ export class SessionManager {
       if (task) throw new SessionError("Task launches need a Harness Bridge host (host.json bridge.enabled)", 400);
       return null;
     }
+    if (task && this.hostConfig.bridge?.tasks !== true) throw new SessionError("This host does not take task launches (host.json bridge.tasks)", 400);
     const executable = this.registry.executablePath(opts.agent);
     const adapterId = this.registry.config.agents[opts.agent]?.adapter;
     const adapter = executable ? bridge.forExecutable(executable, adapterId) : null;
@@ -434,12 +445,15 @@ export class SessionManager {
       bridge: { adapter: adapter.manifest.id, socket, stateDir, generation },
     };
     this.#bridgeCleanups.set(id, { adapter, cleanup: plan.cleanup ?? {} });
+    // On disk too, so a daemon restarted while the PTY lives still runs the adapter's cleanup.
+    if (plan.cleanup && Object.keys(plan.cleanup).length > 0) fs.writeFileSync(cleanupFile(stateDir), JSON.stringify(plan.cleanup), { mode: 0o600 });
     let child: SessionHandle;
     try {
       child = this.backend.create({ session, executable: plan.argv[0]!, args: plan.argv.slice(1), env, ...(task && { mcpToken: task.token }) });
     } catch (err) {
       this.#bridgeCleanups.delete(id);
       fs.rmSync(stateDir, { recursive: true, force: true });
+      fs.rmSync(cleanupFile(stateDir), { force: true });
       for (const recovered of this.backend.recover?.() ?? []) {
         if (!this.#sessions.has(recovered.session.id)) this.#register(recovered.session, recovered.handle);
       }
@@ -478,9 +492,9 @@ export class SessionManager {
     const pending = this.#bridgeCleanups.get(session.id);
     this.#bridgeCleanups.delete(session.id);
     const adapter = pending?.adapter ?? this.#bridge?.discovery.byId(session.bridge.adapter) ?? null;
-    const done = () => { fs.rmSync(stateDir, { recursive: true, force: true }); fs.rmSync(session.bridge!.socket, { force: true }); };
+    const done = () => { fs.rmSync(stateDir, { recursive: true, force: true }); fs.rmSync(cleanupFile(stateDir), { force: true }); fs.rmSync(session.bridge!.socket, { force: true }); };
     if (!adapter) return done();
-    bridgeCleanup(adapter, { cleanup: pending?.cleanup ?? {}, stateDir }, { env: this.registry.env })
+    bridgeCleanup(adapter, { cleanup: pending?.cleanup ?? storedCleanup(stateDir), stateDir }, { env: this.registry.env })
       .catch((err: unknown) => console.log(`[session ${session.id}] bridge cleanup failed: ${err instanceof Error ? err.message : String(err)}`))
       .finally(done);
   }
@@ -577,10 +591,18 @@ export class SessionManager {
     const target = this.#bridgeClient(id);
     if (!target) return null;
     const { client } = target;
+    if (!this.#bridge) return Promise.reject(new SessionDeliveryError("Harness Bridge is off on this host (host.json bridge.enabled)", 409));
     if (!client) return Promise.reject(new SessionDeliveryError("The session's binding is not connected", 503));
     if (!client.has("deliver")) return Promise.reject(new SessionDeliveryError("Session has no supported chat delivery adapter", 409));
     return client.deliver({ content: body.content, idempotencyKey: body.idempotencyKey, mode: body.mode, ...(body.interrupt && { interrupt: true }) }).then((r) => {
-      if (!this.#bridgeDeliveries.has(r.deliveryId)) this.#bridgeDeliveries.set(r.deliveryId, { mode: body.mode, created: Date.now() });
+      if (!this.#bridgeDeliveries.has(r.deliveryId)) {
+        this.#bridgeDeliveries.set(r.deliveryId, { mode: body.mode, created: Date.now() });
+        // Insertion order is age order: keep the newest, enough for any receipt still being polled.
+        for (const key of this.#bridgeDeliveries.keys()) {
+          if (this.#bridgeDeliveries.size <= MAX_DELIVERY_RECEIPTS) break;
+          this.#bridgeDeliveries.delete(key);
+        }
+      }
       return this.#receipt(id, r);
     }, (err: unknown) => {
       if (err instanceof BridgeRequestError) throw new SessionDeliveryError(err.message, err.code === "conflict" || err.code === "unsupported" ? 409 : err.code === "busy" ? 429 : err.code === "invalid_input" ? 400 : 502);
@@ -786,5 +808,22 @@ export class SessionManager {
     const runtime = this.#sessions.get(id);
     if (!runtime) throw new SessionError(`unknown session: ${id}`, 404);
     return runtime;
+  }
+}
+
+/** Delivery receipts kept for mode and creation time; older ones read as mode "active". */
+const MAX_DELIVERY_RECEIPTS = 1000;
+
+/** The launch plan's cleanup instructions, stored beside (not in) the adapter's state directory. */
+function cleanupFile(stateDir: string): string {
+  return `${stateDir}.cleanup.json`;
+}
+
+function storedCleanup(stateDir: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(cleanupFile(stateDir), "utf8"));
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
   }
 }

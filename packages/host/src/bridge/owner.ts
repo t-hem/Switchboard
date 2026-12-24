@@ -51,15 +51,17 @@ export class BridgeOwner {
 
   async #connect(): Promise<void> {
     while (!this.#closed && this.#opts.alive()) {
+      let client: BindingClient | null = null;
       try {
-        const client = await BindingClient.connect(this.#opts.socket, { client: "switchboard", role: "owner", timeoutMs: 3000 });
+        client = await BindingClient.connect(this.#opts.socket, { client: "switchboard", role: "owner", timeoutMs: 3000 });
         if (this.#closed) { client.close(); return; }
         this.#client = client;
         this.#attempt = 0;
+        const live = client;
         client.onEvent((e) => this.#event(e.type, e.data as Record<string, unknown>));
         client.onResync((s) => this.#snapshot(s));
         client.onClose(() => {
-          if (this.#client !== client) return;
+          if (this.#client !== live) return;
           this.#client = null;
           if (!this.#closed) setTimeout(() => void this.#connect(), RETRY_MS[0]).unref();
         });
@@ -69,6 +71,12 @@ export class BridgeOwner {
         if (this.#attempt === 0) console.log(`[${this.#opts.label}] bridge binding connected`);
         return;
       } catch (err) {
+        // A client that connected but failed to subscribe is dropped here, before its onClose can
+        // schedule a second loop beside this one, and so a delivery never picks it up.
+        if (client) {
+          if (this.#client === client) this.#client = null;
+          client.close();
+        }
         if (this.#closed || !this.#opts.alive()) return;
         const delay = RETRY_MS[Math.min(this.#attempt++, RETRY_MS.length - 1)]!;
         if (this.#attempt === RETRY_MS.length) console.log(`[${this.#opts.label}] bridge binding not reachable yet: ${err instanceof Error ? err.message : String(err)}`);

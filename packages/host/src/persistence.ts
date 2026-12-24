@@ -127,7 +127,11 @@ export class KeepActive {
       try {
         await end(live.id);
       } catch (err) {
-        return { ...base, sessionId: live.id, result: "failed", detail: err instanceof Error ? err.message : String(err) };
+        // It ended on its own between the snapshot and the end: nothing is left to stop, so it is
+        // restored like any entry without a running session.
+        const gone = (err as { status?: unknown } | null)?.status === 404
+          || !this.#sessions.list().some((s) => s.id === live.id && s.status === "running");
+        if (!gone) return { ...base, sessionId: live.id, result: "failed", detail: err instanceof Error ? err.message : String(err) };
       } finally {
         this.#inflight.delete(id);
       }

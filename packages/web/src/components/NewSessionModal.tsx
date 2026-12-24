@@ -97,11 +97,16 @@ export function NewSessionModal({
             <Field label="Agent">
               <select className={INPUT} value={agent} onChange={(e) => setAgent(e.target.value)}>
                 {available.map((a) => (
-                  <option key={a.name} value={a.name} title={bridgeSummary(a)}>
+                  <option key={a.name} value={a.name}>
                     {a.name}{a.bridge?.installed && a.bridge.capabilities.includes("launch") ? " · Bridge" : ""}
                   </option>
                 ))}
               </select>
+              {(() => {
+                // Shown as a line, not a tooltip: Chrome and Edge never show an <option>'s title.
+                const summary = bridgeSummary(available.find((a) => a.name === agent));
+                return summary ? <p className="mt-1 whitespace-pre-line text-xs text-neutral-500">{summary}</p> : null;
+              })()}
               {available.length === 0 && (
                 <p className="mt-1 text-xs text-amber-400">No agents are installed on this host.</p>
               )}
@@ -181,9 +186,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-/** Hover text for an agent launched through a Harness Bridge adapter: what it offers and why not more. */
-function bridgeSummary(a: AgentInfo): string | undefined {
-  const b = a.bridge;
+/** Description line for an agent launched through a Harness Bridge adapter: what it offers and why not more. */
+function bridgeSummary(a: AgentInfo | undefined): string | undefined {
+  const b = a?.bridge;
   if (!b?.installed) return undefined;
   const missing = (b.reasons ?? []).map((r) => `${r.capability}: ${r.message}`);
   return [`${b.adapter} adapter${b.version ? ` (${b.version})` : ""}`, `offers ${b.capabilities.join(", ")}`, ...missing].join("\n");

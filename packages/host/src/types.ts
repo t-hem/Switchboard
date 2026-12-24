@@ -25,7 +25,7 @@ export type Session = {
   createdAt: number;
   lastOutputAt: number;
   /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
-  delivery?: "codex-v1" | "vibe-v1" | "bridge-v1";
+  delivery?: "bridge-v1";
   /** A managed session's last failed turn, until the next turn starts. Derived, never stored. */
   stall?: { stopReason: string; message: string | null; at: number };
   backend?: "direct" | "tmux";

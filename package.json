@@ -16,6 +16,6 @@
     "build": "npm run build -w @switchboard/host && npm run build -w @switchboard/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test -w @switchboard/host",
-    "test:all": "npm test"
+    "test:all": "npm run typecheck && npm test"
   }
 }
