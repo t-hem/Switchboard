@@ -25,7 +25,7 @@ export type Session = {
   createdAt: number;
   lastOutputAt: number;
   /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
-  delivery?: "codex-v1" | "vibe-v1";
+  delivery?: "codex-v1" | "vibe-v1" | "bridge-v1";
   backend?: "direct" | "tmux";
   recovery?: string;
   /**

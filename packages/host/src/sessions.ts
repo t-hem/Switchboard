@@ -14,7 +14,7 @@ import { configDir } from "./config.js";
 import { SCAN_BYTES, extractDisplay } from "./display.js";
 import type { DisplayFields } from "./display.js";
 import { RingBuffer } from "./ringbuffer.js";
-import { SessionDeliveries } from "./session-delivery.js";
+import { SessionDeliveries, SessionDeliveryError, type SessionReceipt } from "./session-delivery.js";
 import { ConversationTitles, attentionFile, claudeAttentionHooks, claudeTitleHook, mergeHooks, readAttention, piTitleExtension, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
 import type { BridgeAdapters } from "./bridge/adapters.js";
@@ -291,14 +291,16 @@ export class SessionManager {
     const generated = session.managed ? `${session.managed.source} · ${session.managed.taskId}` : `${path.basename(session.cwd)} · ${session.agent}`;
     const explicit = session.hasLaunchLabel ?? (session.label !== generated);
     let attention: Session["attention"];
+    let delivery: Session["delivery"];
     if (session.status === "running" && runtime.owner) {
       attention = runtime.owner.state.attention ?? undefined;
+      if (runtime.owner.client?.has("deliver") && !session.managed) delivery = "bridge-v1";
       if (runtime.owner.state.title) fields = { ...fields, title: runtime.owner.state.title };
     } else if (session.status === "running") {
       const open = readAttention(attentionFile(this.#dir, session.id));
       if (open && open.since > runtime.answeredAt) attention = open;
     }
-    return { ...session, ...fields, ...(attention && { attention }), titles: {
+    return { ...session, ...fields, ...(attention && { attention }), ...(delivery && { delivery }), titles: {
       user: session.customTitle ?? null, harness: fields.title ?? null, external: explicit ? session.label : null,
     } };
   }
@@ -608,6 +610,46 @@ export class SessionManager {
     env.SWITCHBOARD_DELIVERY_ORIGIN = "http://127.0.0.1:" + this.hostConfig.port;
     env.SWITCHBOARD_DELIVERY_PATH = `/sessions/${session.id}/delivery/`;
     env.SWITCHBOARD_DELIVERY_TOKEN = this.deliveries.token(session.id);
+  }
+
+  /** Mode and creation time of deliveries made through a binding, which it does not report. */
+  readonly #bridgeDeliveries = new Map<string, { mode: SessionReceipt["mode"]; created: number }>();
+
+  #bridgeClient(id: string) {
+    const runtime = this.#sessions.get(id);
+    if (!runtime?.session.bridge || runtime.session.status !== "running" || runtime.session.managed) return null;
+    return { runtime, client: runtime.owner?.client ?? null };
+  }
+
+  #receipt(session: string, r: { deliveryId: string; state: SessionReceipt["state"]; reason?: { message: string } }): SessionReceipt {
+    const meta = this.#bridgeDeliveries.get(r.deliveryId) ?? { mode: "active" as const, created: Date.now() };
+    return { id: r.deliveryId, session, mode: meta.mode, state: r.state, reason: r.reason?.message ?? null, created: meta.created };
+  }
+
+  /** Delivery to a Bridge session goes to its binding, which queues and acknowledges it. */
+  bridgeDeliver(id: string, body: { content: string; idempotencyKey: string; mode: SessionReceipt["mode"] }): Promise<SessionReceipt> | null {
+    const target = this.#bridgeClient(id);
+    if (!target) return null;
+    const { client } = target;
+    if (!client) return Promise.reject(new SessionDeliveryError("The session's binding is not connected", 503));
+    if (!client.has("deliver")) return Promise.reject(new SessionDeliveryError("Session has no supported chat delivery adapter", 409));
+    return client.deliver({ content: body.content, idempotencyKey: body.idempotencyKey, mode: body.mode }).then((r) => {
+      if (!this.#bridgeDeliveries.has(r.deliveryId)) this.#bridgeDeliveries.set(r.deliveryId, { mode: body.mode, created: Date.now() });
+      return this.#receipt(id, r);
+    }, (err: unknown) => {
+      if (err instanceof BridgeRequestError) throw new SessionDeliveryError(err.message, err.code === "conflict" ? 409 : err.code === "busy" ? 429 : err.code === "invalid_input" ? 400 : 502);
+      throw new SessionDeliveryError("The session's binding did not answer", 503);
+    });
+  }
+
+  bridgeReceipt(id: string, delivery: string): Promise<SessionReceipt | undefined> | null {
+    const target = this.#bridgeClient(id);
+    if (!target) return null;
+    if (!target.client) return Promise.reject(new SessionDeliveryError("The session's binding is not connected", 503));
+    return target.client.deliveryStatus(delivery).then((r) => this.#receipt(id, r), (err: unknown) => {
+      if (err instanceof BridgeRequestError && err.code === "not_found") return undefined;
+      throw new SessionDeliveryError("The session's binding did not answer", 503);
+    });
   }
 
   /** Whether a follow-up prompt can be queued for this PTY. */

@@ -48,16 +48,8 @@ export class SessionDeliveries {
 
   /** Queue content for the PTY. `open` says whether it is running with a delivery adapter. */
   enqueue(session: string, body: unknown, open: boolean): SessionReceipt {
-    const b = body as Record<string, unknown> | null;
-    if (
-      !b || typeof b !== "object" || Array.isArray(b) ||
-      Object.keys(b).some((k) => !["content", "mode", "idempotencyKey"].includes(k)) ||
-      typeof b.content !== "string" || !b.content.trim() || b.content.length > MAX_CONTENT ||
-      typeof b.idempotencyKey !== "string" || !b.idempotencyKey || b.idempotencyKey.length > 128 ||
-      (b.mode !== undefined && b.mode !== "active" && b.mode !== "immediate")
-    )
-      throw new SessionDeliveryError("Expected content, idempotencyKey and optional mode (active or immediate)", 400);
-    const mode = (b.mode ?? "active") as SessionReceipt["mode"];
+    const b = parseDelivery(body);
+    const mode = b.mode;
     const list = this.#list(session);
     const prior = list.find((e) => e.key === b.idempotencyKey);
     if (prior) {
@@ -120,6 +112,27 @@ export class SessionDeliveries {
   }
 }
 
+/** The body of POST /sessions/:id/deliveries, validated. */
+export function parseDelivery(body: unknown): { content: string; idempotencyKey: string; mode: SessionReceipt["mode"] } {
+  const b = body as Record<string, unknown> | null;
+  if (
+    !b || typeof b !== "object" || Array.isArray(b) ||
+    Object.keys(b).some((k) => !["content", "mode", "idempotencyKey"].includes(k)) ||
+    typeof b.content !== "string" || !b.content.trim() || b.content.length > MAX_CONTENT ||
+    typeof b.idempotencyKey !== "string" || !b.idempotencyKey || b.idempotencyKey.length > 128 ||
+    (b.mode !== undefined && b.mode !== "active" && b.mode !== "immediate")
+  )
+    throw new SessionDeliveryError("Expected content, idempotencyKey and optional mode (active or immediate)", 400);
+  return { content: b.content, idempotencyKey: b.idempotencyKey, mode: (b.mode ?? "active") as SessionReceipt["mode"] };
+}
+
+/** Sessions whose delivery goes through a Harness Bridge binding instead of this queue. */
+export interface BridgeDelivery {
+  /** null when the session is not a Bridge session that can deliver. */
+  bridgeDeliver(id: string, body: { content: string; idempotencyKey: string; mode: SessionReceipt["mode"] }): Promise<SessionReceipt> | null;
+  bridgeReceipt(id: string, delivery: string): Promise<SessionReceipt | undefined> | null;
+}
+
 const rank = (e: Entry) => (e.mode === "immediate" ? 0 : 1);
 const view = ({ id, session, mode, state, reason, created }: Entry): SessionReceipt =>
   ({ id, session, mode, state, reason, created });
@@ -132,7 +145,7 @@ const view = ({ id, session, mode, state, reason, created }: Entry): SessionRece
  */
 export function registerSessionDelivery(
   api: FastifyInstance,
-  sessions: { deliveries: SessionDeliveries; acceptsDelivery(id: string): boolean },
+  sessions: { deliveries: SessionDeliveries; acceptsDelivery(id: string): boolean } & Partial<BridgeDelivery>,
   hostToken: string,
 ): void {
   const deliveries = sessions.deliveries;
@@ -150,11 +163,18 @@ export function registerSessionDelivery(
   type Id = { id: string };
   api.post<{ Params: Id }>("/sessions/:id/deliveries", { bodyLimit: 65536 }, async (req, reply) => {
     try {
+      const bridged = sessions.bridgeDeliver?.(req.params.id, parseDelivery(req.body));
+      if (bridged) return reply.code(202).send(await bridged);
       return reply.code(202).send(deliveries.enqueue(req.params.id, req.body, sessions.acceptsDelivery(req.params.id)));
     } catch (err) { return fail(reply, err); }
   });
-  api.get<{ Params: Id & { delivery: string } }>("/sessions/:id/deliveries/:delivery", async (req, reply) =>
-    deliveries.lookup(req.params.id, req.params.delivery) ?? reply.code(404).send({ error: "Unknown delivery" }));
+  api.get<{ Params: Id & { delivery: string } }>("/sessions/:id/deliveries/:delivery", async (req, reply) => {
+    try {
+      const bridged = sessions.bridgeReceipt?.(req.params.id, req.params.delivery);
+      const receipt = bridged ? await bridged : deliveries.lookup(req.params.id, req.params.delivery);
+      return receipt ?? reply.code(404).send({ error: "Unknown delivery" });
+    } catch (err) { return fail(reply, err); }
+  });
   api.post<{ Params: Id & { operation: string } }>("/sessions/:id/delivery/:operation", { bodyLimit: 2048 },
     async (req, reply) => {
       const body = (req.body ?? {}) as Record<string, unknown>;

@@ -82,6 +82,24 @@ test("a Bridge launch spawns the adapter's plan and tracks the binding's convers
   await until(() => !fs.existsSync(s.bridge!.stateDir), 5000);
 });
 
+test("follow-up delivery to a Bridge session goes through its binding", async () => {
+  const { sessions } = setup();
+  const s = await sessions.createSession({ agent: "sample", cwd: dir });
+  try {
+    await until(() => sessions.get(s.id)?.delivery === "bridge-v1");
+    const r = await sessions.bridgeDeliver(s.id, { content: "from relay", idempotencyKey: "d1", mode: "active" })!;
+    assert.equal(r.session, s.id);
+    const again = await sessions.bridgeDeliver(s.id, { content: "from relay", idempotencyKey: "d1", mode: "active" })!;
+    assert.equal(again.id, r.id, "idempotent by key");
+    await assert.rejects(sessions.bridgeDeliver(s.id, { content: "other", idempotencyKey: "d1", mode: "active" })!, (e: { statusCode?: number }) => e.statusCode === 409);
+    let state = "";
+    for (const end = Date.now() + 5000; Date.now() < end && state !== "delivered"; await sleep(50)) state = (await sessions.bridgeReceipt(s.id, r.id))!.state;
+    assert.equal(state, "delivered");
+    assert.equal(await sessions.bridgeReceipt(s.id, "d-unknown"), undefined);
+    assert.equal(sessions.bridgeDeliver("not-a-session", { content: "x", idempotencyKey: "k", mode: "active" }), null);
+  } finally { await sessions.kill(s.id); }
+});
+
 test("a resume goes through prepareResume and opens that conversation", async () => {
   const { sessions } = setup();
   const s = await sessions.createSession({ agent: "sample", cwd: dir, resume: { conversationId: "conv-00000000-aaaa" } });
