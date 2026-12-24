@@ -7,6 +7,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { listRecords, registryDir } from "harness-bridge/binding";
 import { LineSplitter, MAX_FRAME_BYTES } from "harness-bridge";
 import { bearerToken, tokenMatches } from "../auth.js";
+import { KeepInputError, parseKeep } from "../persistence.js";
 import type { Session } from "../types.js";
 
 export interface BridgeTarget {
@@ -22,6 +23,9 @@ export interface BridgeTarget {
 }
 
 export interface ProxyDeps {
+  /** The host token alone, for routes that launch sessions. */
+  adminToken?: () => string;
+  keep?: import("../persistence.js").KeepActive;
   /** Tokens accepted here: host.json bridge.subscriberToken and the host token. */
   tokens: () => string[];
   sessions: { list(): Session[] };
@@ -55,6 +59,21 @@ export function registerBridgeProxy(app: FastifyInstance, deps: ProxyDeps): void
   const guard = async (req: FastifyRequest, reply: FastifyReply) => {
     if (!allowed(deps, req)) return reply.code(401).send({ error: "unauthorized" });
   };
+
+  const keep = deps.keep;
+  if (keep) {
+    const admin = async (req: FastifyRequest, reply: FastifyReply) => {
+      const offered = bearerToken(req.headers.authorization);
+      if (!offered || !deps.adminToken || !tokenMatches(deps.adminToken(), offered)) return reply.code(401).send({ error: "unauthorized" });
+    };
+    app.get("/bridge/persistence", { onRequest: guard }, async () => keep.list());
+    app.put<{ Params: { conversationId: string } }>("/bridge/persistence/:conversationId", { onRequest: admin }, async (req, reply) => {
+      try { return keep.put(parseKeep(req.params.conversationId, req.body)); }
+      catch (e) { if (e instanceof KeepInputError) return reply.code(400).send({ error: e.message }); throw e; }
+    });
+    app.delete<{ Params: { conversationId: string } }>("/bridge/persistence/:conversationId", { onRequest: admin }, async (req, reply) =>
+      keep.delete(req.params.conversationId) ? reply.code(204).send() : reply.code(404).send({ error: "not kept active" }));
+  }
 
   app.get("/bridge/sessions", { onRequest: guard }, async () =>
     bridgeTargets(deps).map(({ socket: _socket, ...t }) => t));

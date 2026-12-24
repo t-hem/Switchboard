@@ -12,6 +12,7 @@ import { BridgeAdapters } from "./bridge/adapters.js";
 import { DeliveryCheckRunner } from "./delivery/runner.js";
 import { DeliveryVersions } from "./delivery/versions.js";
 import { SessionManager } from "./sessions.js";
+import { KeepActive } from "./persistence.js";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
@@ -33,10 +34,12 @@ async function main(): Promise<void> {
   const bridge = config.bridge?.enabled ? new BridgeAdapters(() => registry.env, config.bridge.adapterRoots ?? []) : undefined;
   if (bridge) console.log(`[bridge] adapters: ${bridge.discovery.adapters.map((a) => a.manifest.id).join(", ") || "none"}`);
   if (bridge) sessions.useBridge(bridge);
+  const keep = bridge ? new KeepActive(path.join(configDir(), "keep-active.json"), sessions, (agent) => registry.availability[agent] === true) : undefined;
   const app = await buildServer({
     hostConfig: config,
     registry,
     ...(bridge && { bridge }),
+    ...(keep && { keep }),
     sessions,
     ledger,
     claims,
@@ -60,6 +63,7 @@ async function main(): Promise<void> {
 
   console.log(`switchboard-host ${pkg.version} — ${config.hostLabel} (${process.platform})`);
   console.log(`listening on http://0.0.0.0:${config.port}`);
+  keep?.start();
   console.log(`config: ${path.join(configDir(), "host.json")}`);
   if (created) {
     console.log("");
@@ -92,6 +96,7 @@ async function main(): Promise<void> {
     // Await the kills: exiting early would skip the SIGKILL escalation and strand the
     // very processes this is meant to clean up, with their ledger entries already gone.
     void (async () => {
+      keep?.stop();
       await sessions.shutdown();
       await app.close();
       console.log("shutdown complete");

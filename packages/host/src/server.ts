@@ -66,6 +66,8 @@ export type ServerDeps = {
   deliveryVersions?: import("./delivery/versions.js").DeliveryVersions;
   deliveryChecks?: import("./delivery/runner.js").DeliveryCheckRunner;
   /** Present when host.json enables the Bridge. */
+  /** Keep-active catalog (Harness Bridge S6); present with the Bridge. */
+  keep?: import("./persistence.js").KeepActive;
   bridge?: import("./bridge/adapters.js").BridgeAdapters;
 };
 
@@ -428,6 +430,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     registerBridgeProxy(app, {
       tokens: () => [deps.hostConfig.token, ...(bridgeCfg?.subscriberToken ? [bridgeCfg.subscriberToken] : [])],
       sessions: deps.sessions, env: () => deps.registry.env,
+      adminToken: () => deps.hostConfig.token, ...(deps.keep && { keep: deps.keep }),
     });
   }
 

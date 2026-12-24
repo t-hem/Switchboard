@@ -228,7 +228,21 @@ Remote consumers such as Relay reach session bindings through this daemon, never
   Task (managed) sessions are not offered.
 
 Both take `Authorization: Bearer <token>` (or `?token=`) with the host token or a narrower
-`bridge.subscriberToken` (32+ characters) from `host.json`. The integration steps are tracked in the
+`bridge.subscriberToken` (32+ characters) from `host.json`.
+
+With the Bridge enabled, the daemon also keeps conversations active (it replaces Relay's restore
+loop, host by host). The catalog lives in `~/.switchboard/keep-active.json` and is never synced:
+
+- `GET /bridge/persistence` lists `{conversationId, harness, agent, cwd, label?, state, detail?,
+  sessionId?}` with `state` one of `running`, `restoring`, `waiting`, `failed`.
+- `PUT /bridge/persistence/:conversationId` with `{harness, agent, cwd, label?}` adds or updates an
+  entry (idempotent; repeating it retries a `failed` entry). `DELETE` stops keeping it active and
+  leaves a running session alone. Both need the host token.
+
+Every 5 seconds (starting 20 seconds after startup, so recovered sessions report their
+conversations first) an entry with no running session showing its conversation is resumed. A kept
+session that moves to a new conversation (`/clear`, compaction) is followed. Failed restores back
+off from 15 seconds to 10 minutes and stop after five attempts. The integration steps are tracked in the
 Bridge repo's `PROGRESS.md`.
 
 ### `agents.json` — fleet-wide, synced between hosts by the client
