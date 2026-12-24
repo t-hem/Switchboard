@@ -202,6 +202,13 @@ variables) define the environment agents are both **probed** and **spawned** wit
 availability can never disagree with what actually launches. They live here, not in
 `agents.json`, because they are machine-specific — see the note on `nvm` below.
 
+`bridge` (optional) turns on [Harness Bridge](https://github.com/t-hem/harness-bridge) on this
+machine while the integration lands: `{"bridge": {"enabled": true}}`. The adapters come from the
+`harness-bridge` package that Switchboard installs. `adapterRoots` adds absolute directories of
+further adapters. With it on, `/health` lists the adapters and, per agent, the adapter that claims
+its executable together with that adapter's probe. The integration steps are tracked in the
+Bridge repo's `PROGRESS.md`.
+
 ### `agents.json` — fleet-wide, synced between hosts by the client
 
 ```json

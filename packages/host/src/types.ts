@@ -95,9 +95,16 @@ export type HostConfig = {
   env: Record<string, string>;
   sessionBackend?: "direct" | "tmux";
   tmux?: { socketPath: string; ownerId: string };
+  /**
+   * Harness Bridge, opt-in per machine while the integration lands. `adapterRoots` adds
+   * absolute directories of adapters beyond the ones shipped in the harness-bridge package.
+   */
+  bridge?: { enabled?: boolean; adapterRoots?: string[] };
 };
 
 export type HealthResponse = {
+  /** Present when the Bridge is enabled on this host. */
+  bridge?: { adapters: { id: string; revision: number; executables: string[] }[] };
   taskMcpVersion?:number;
   piDeliveryVersion?: number;
   taskHistory?:boolean;
@@ -106,6 +113,8 @@ export type HealthResponse = {
   version: string;
   agents: {
     name: string; available: boolean; promptHarness?: import("./tasks/prompt.js").PromptHarness;
+    /** The Bridge adapter for this agent's executable and what its probe reported (Bridge hosts only). */
+    bridge?: import("./bridge/adapters.js").BridgeProbe;
     /** The adapter follow-up delivery uses on this host, when one is enabled. */
     deliveryAdapter?: string;
     /** Why a version-gated adapter is on or off: installed version against verified versions. */

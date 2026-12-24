@@ -8,6 +8,7 @@ import { SessionLedger } from "./ledger.js";
 import { ClaimRegistry } from "./claim.js";
 import { AgentRegistry } from "./registry.js";
 import { buildServer } from "./server.js";
+import { BridgeAdapters } from "./bridge/adapters.js";
 import { DeliveryCheckRunner } from "./delivery/runner.js";
 import { DeliveryVersions } from "./delivery/versions.js";
 import { SessionManager } from "./sessions.js";
@@ -28,9 +29,13 @@ async function main(): Promise<void> {
   // Delivery checks run harnesses in a private tmux server, as managed launches do.
   const deliveryVersions = DeliveryVersions.in(configDir());
   const deliveryChecks = config.sessionBackend === "tmux" ? new DeliveryCheckRunner(registry, deliveryVersions) : undefined;
+  // Harness Bridge: opt-in per machine (host.json "bridge": {"enabled": true}) while it lands.
+  const bridge = config.bridge?.enabled ? new BridgeAdapters(() => registry.env, config.bridge.adapterRoots ?? []) : undefined;
+  if (bridge) console.log(`[bridge] adapters: ${bridge.discovery.adapters.map((a) => a.manifest.id).join(", ") || "none"}`);
   const app = await buildServer({
     hostConfig: config,
     registry,
+    ...(bridge && { bridge }),
     sessions,
     ledger,
     claims,

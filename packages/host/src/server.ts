@@ -64,6 +64,8 @@ export type ServerDeps = {
   /** Defaults to delivery-checks.json in the config directory. */
   deliveryVersions?: import("./delivery/versions.js").DeliveryVersions;
   deliveryChecks?: import("./delivery/runner.js").DeliveryCheckRunner;
+  /** Present when host.json enables the Bridge. */
+  bridge?: import("./bridge/adapters.js").BridgeAdapters;
 };
 
 type IdParams = { id: string };
@@ -186,7 +188,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   // --- unauthenticated ------------------------------------------------------
   // /health is deliberately open: it is how the client tells "host offline" apart
   // from "host reachable, token wrong".
-  app.get("/health", async (): Promise<HealthResponse> => ({
+  app.get("/health", async (): Promise<HealthResponse> => withBridge({
     hostLabel: deps.hostConfig.hostLabel,
     platform: process.platform,
     version: deps.version,
@@ -204,6 +206,20 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     sessionCount: deps.sessions.count,
     sessionBackend: deps.hostConfig.sessionBackend ?? "direct",
   }));
+
+  /** Adds the Bridge adapters and each agent's cached probe. A probe still running is left out. */
+  async function withBridge(health: HealthResponse): Promise<HealthResponse> {
+    const bridge = deps.bridge;
+    if (!bridge) return health;
+    const settled = async (p: Promise<import("./bridge/adapters.js").BridgeProbe> | null) =>
+      p && (await Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), 50))]));
+    const agents = await Promise.all(health.agents.map(async (a) => {
+      const executable = deps.registry.executablePath(a.name);
+      const probed = executable ? await settled(bridge.probe(executable)) : null;
+      return probed ? { ...a, bridge: probed } : a;
+    }));
+    return { ...health, agents, bridge: { adapters: bridge.discovery.adapters.map((x) => ({ id: x.manifest.id, revision: x.manifest.revision, executables: x.manifest.executables })) } };
+  }
 
   // --- websocket stream -----------------------------------------------------
   // Registered outside the authenticated scope because browsers cannot set headers

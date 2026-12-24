@@ -1,0 +1,39 @@
+// Bridge adapter discovery over the installed harness-bridge package, and the probe cache.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { BridgeAdapters, bundledAdapterRoot } from "../src/bridge/adapters.js";
+
+test("the package's adapters are discovered and claim their executables by basename", () => {
+  const b = new BridgeAdapters(() => process.env);
+  assert.ok(fs.existsSync(bundledAdapterRoot()));
+  const ids = b.discovery.adapters.map((a) => a.manifest.id).sort();
+  for (const id of ["claude-code", "pi", "sample"]) assert.ok(ids.includes(id), `${id} in ${ids}`);
+  assert.equal(b.forExecutable("/home/x/.local/bin/claude")?.manifest.id, "claude-code");
+  assert.equal(b.forExecutable("/usr/bin/pi")?.manifest.id, "pi");
+  assert.equal(b.forExecutable("/usr/bin/nothing-claims-this"), null);
+});
+
+test("probes are cached per executable and redone when the file changes", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sb-bridge-"));
+  try {
+    const exe = path.join(dir, "sample-harness");
+    fs.writeFileSync(exe, "#!/bin/sh\necho 'sample-harness 1.2.0'\n", { mode: 0o755 });
+    const b = new BridgeAdapters(() => process.env);
+    const first = await b.probe(exe);
+    assert.equal(first?.adapter, "sample");
+    assert.equal(first?.installed, true);
+    assert.equal(first?.version, "1.2.0");
+    assert.strictEqual(b.probe(exe), b.probe(exe), "cached");
+    const before = b.probe(exe);
+    fs.writeFileSync(exe, "#!/bin/sh\necho 'sample-harness 1.3.0'\n", { mode: 0o755 });
+    fs.utimesSync(exe, new Date(), new Date(Date.now() + 5000));
+    assert.notStrictEqual(b.probe(exe), before, "re-probed after the file changed");
+    assert.equal((await b.probe(exe))?.version, "1.3.0");
+    const missing = await b.probe(path.join(dir, "sub", "claude"));
+    assert.equal(missing?.adapter, "claude-code");
+    assert.equal(missing?.installed, false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
