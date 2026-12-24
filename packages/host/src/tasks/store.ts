@@ -198,6 +198,9 @@ export class TaskStore {
     if (a?.error) return view("error", { error: JSON.parse(String(a.error)) });
     if (a?.ended_at) return view("complete", { reason: a.exit_reason ?? "exited", exitCode: a.exit_code ?? null, endedAt: new Date(Number(a.ended_at)).toISOString() });
     if (status === "reconciling") return view("unknown");
+    // An acknowledged stop means the controller saw the session gone. Rows closed before exits were
+    // recorded have no ended_at; they read as a requested close whose time is unknown.
+    if (a?.session_id && this.db.prepare("SELECT 1 FROM task_stops WHERE task=? AND acknowledged=1").get(id)) return view("complete", { reason: "requested_close" });
     if (a?.session_id) return view("open");
     if (status === "failed") {
       const last = this.db.prepare("SELECT kind FROM task_events WHERE task_id=? ORDER BY rowid DESC LIMIT 1").get(id);

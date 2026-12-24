@@ -217,6 +217,42 @@ test("a failed turn the worker reports reads as stalled until the next turn star
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a stopped task reads complete with requested_close, also for rows closed before exits were recorded", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t4x-"));
+  const file = path.join(dir, "tasks.sqlite");
+  const store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 });
+  let session: { id: string; idempotencyKey: string; status: string } | undefined;
+  const deleted: string[] = [];
+  const call = async (target: { url: string }, route: string, body?: unknown, method?: string) => {
+    if (target.url === "http://alpha") throw Error("offline");
+    if (route === "/health") return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux",
+      agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+    if (route === "/sessions" && body) return session = { id: "pty-x", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey };
+    if (method === "DELETE") { deleted.push(route); session = undefined; return null; }
+    if (route.endsWith("/deliveries")) return { state: "delivered", reason: null };
+    return session ? [session] : [];
+  };
+  try {
+    const task = store.accept("app", { version: 1, instructions: "stop me" });
+    const worker = store.dispatcher(config, call);
+    await worker.launch(task.id);
+    assert.equal(store.lookup("app", task.id)!.execution.status, "open");
+    assert.equal(store.stop("app", task.id), true);
+    await worker.tick(); // sends DELETE
+    await worker.tick(); // observes it gone
+    assert.deepEqual(deleted, ["/sessions/pty-x"]);
+    const done = store.lookup("app", task.id)!.execution;
+    assert.equal(done.status, "complete");
+    assert.equal(done.reason, "requested_close");
+    assert.ok(done.endedAt);
+    new DatabaseSync(file).prepare("UPDATE task_attempts SET ended_at=NULL,exit_reason=NULL").run();
+    const old = store.lookup("app", task.id)!.execution;
+    assert.equal(old.status, "complete");
+    assert.equal(old.reason, "requested_close");
+    assert.equal(old.endedAt, null);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a Pi task with a tool list needs toolPolicy on the worker's adapter", async () => {
   const { parseLaunchRequest } = await import("../src/tasks/launch-request.js");
   for (const [caps, launches] of [[["launch", "deliver", "mcp"], 0], [["launch", "deliver", "mcp", "toolPolicy"], 1]] as const) {
