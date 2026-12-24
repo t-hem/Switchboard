@@ -245,6 +245,17 @@ test("a stopped task reads complete with requested_close, also for rows closed b
     assert.equal(done.status, "complete");
     assert.equal(done.reason, "requested_close");
     assert.ok(done.endedAt);
+    // The operator detail carries the lifecycle the history tab shows.
+    const detail = store.operator.detail(task.id)!;
+    const attempt = detail.attempts[0] as { host: string; sessionId: string; createdAt: number; endedAt: number; exitReason: string; error: unknown; stall: unknown };
+    assert.equal(attempt.sessionId, "pty-x");
+    assert.ok(attempt.createdAt > 0 && attempt.endedAt >= attempt.createdAt);
+    assert.equal(attempt.exitReason, "requested_close");
+    assert.equal(attempt.error, null);
+    assert.equal(attempt.stall, null);
+    assert.equal(detail.stop?.acknowledged, true);
+    assert.ok(detail.stop?.sentAt);
+    assert.equal(store.execution(task.id, detail.raw).status, "complete");
     new DatabaseSync(file).prepare("UPDATE task_attempts SET ended_at=NULL,exit_reason=NULL").run();
     const old = store.lookup("app", task.id)!.execution;
     assert.equal(old.status, "complete");

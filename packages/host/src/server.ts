@@ -467,7 +467,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         const rows=op.list(before,req.query.source);
         return {sources:op.sources(),tasks:rows.slice(0,50),next:rows.length>50?rows[49]!.cursor:null};
       });
-      api.get<{Params:{id:string}}>("/operator/tasks/:id",async(req,reply)=>op.detail(req.params.id)??reply.code(404).send({error:"Unknown task"}));
+      api.get<{Params:{id:string}}>("/operator/tasks/:id",async(req,reply)=>{
+        const detail=op.detail(req.params.id);
+        if(!detail)return reply.code(404).send({error:"Unknown task"});
+        const {raw,...shown}=detail;
+        return {...shown,execution:taskStore.execution(req.params.id,raw)};
+      });
       const approvals = taskStore.mcp.approvals;
       api.get("/task-approvals", async () => approvals.list());
       api.put<{Params:{id:string},Body:{decision?:unknown}}>("/task-approvals/:id", async (req,reply) => {

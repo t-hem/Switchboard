@@ -151,6 +151,22 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
                   </div>
                 );
               })}
+              <h3 className="font-medium">Terminal</h3>
+              {detail.execution && (
+                <p className="text-xs">
+                  <span className={EXECUTION_TONE[detail.execution.status]}>{detail.execution.status}</span>
+                  {detail.execution.reason ? ` · ${detail.execution.reason.replace("_", " ")}` : ""}
+                  {detail.execution.exitCode !== null ? ` · exit ${detail.execution.exitCode}` : ""}
+                  {detail.execution.error ? ` · ${detail.execution.error.code}${detail.execution.error.message ? `: ${detail.execution.error.message}` : ""}` : ""}
+                </p>
+              )}
+              <ol className="space-y-1">
+                {lifecycle(detail).map((e, i) => (
+                  <li key={i} className="break-words text-xs">
+                    {e.at !== null && <><time>{new Date(e.at).toLocaleString()}</time> · </>}{e.text}
+                  </li>
+                ))}
+              </ol>
               {detail.result !== null && (
                 <>
                   <h3 className="font-medium">Result</h3>
@@ -201,4 +217,30 @@ function History({ entry, merged, onSelect }: { entry: HostEntry } & Omit<Props,
       )}
     </div>
   );
+}
+
+const EXECUTION_TONE: Record<NonNullable<TaskDetail["execution"]>["status"], string> = {
+  pending: "text-neutral-400",
+  open: "text-emerald-400",
+  complete: "text-neutral-300",
+  error: "text-red-400",
+  unknown: "text-amber-400",
+};
+
+/** The terminal's lifecycle across attempts: launch, stall, stop and closure, oldest first. */
+function lifecycle(detail: TaskDetail): { at: number | null; text: string }[] {
+  const out: { at: number | null; text: string }[] = [];
+  for (const a of detail.attempts) {
+    out.push({ at: a.createdAt, text: `Attempt on ${a.host}${a.sessionId ? ` · session ${a.sessionId}` : " · no session yet"}` });
+    if (a.stall) out.push({ at: a.stall.at, text: `Stalled: ${a.stall.stopReason}${a.stall.message ? ` · ${a.stall.message}` : ""}` });
+    if (a.error) out.push({ at: a.endedAt, text: `Launch failed: ${a.error.code}${a.error.message ? ` · ${a.error.message}` : ""}` });
+    else if (a.endedAt !== null) out.push({ at: a.endedAt, text: `Closed: ${(a.exitReason ?? "exited").replace("_", " ")}${a.exitCode !== null ? ` · exit ${a.exitCode}` : ""}` });
+  }
+  if (detail.stop) {
+    if (detail.stop.sentAt) out.push({ at: detail.stop.sentAt, text: "Stop sent to the worker" });
+    out.push({ at: null, text: detail.stop.acknowledged ? "Stop acknowledged by the worker" : "Stop requested, not acknowledged yet" });
+  }
+  // Untimed entries stay where they are; timed ones sort by time.
+  const timed = out.filter((e) => e.at !== null).sort((x, y) => x.at! - y.at!);
+  return [...timed, ...out.filter((e) => e.at === null)];
 }

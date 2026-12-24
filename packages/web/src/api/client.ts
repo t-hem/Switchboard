@@ -73,7 +73,9 @@ export type GateDetail = GateRow & { request: unknown; reply: unknown; jev_reque
 
 export type TaskRoute={source:string;hosts:string[];selectedHost:string|null;active?:number;limit?:number};
 export type TaskRow={cursor:number;id:string;source:string;status:string;createdAt:number;title:string};
-export type TaskDetail={id:string;source:string;status:string;createdAt:number;result:unknown;events:{at:number;kind:string}[];attempts:{id:string;host:string;sessionId:string|null;kind:string;onCompletion:string}[]};
+export type TaskExecution={version:2;id:string;sessionId:string|null;status:"pending"|"open"|"complete"|"error"|"unknown";reason:string|null;exitCode:number|null;signal:string|null;endedAt:string|null;error:{code:string;message?:string}|null};
+export type TaskAttempt={id:string;host:string;sessionId:string|null;kind:string;onCompletion:string;createdAt:number;endedAt:number|null;exitCode:number|null;exitReason:string|null;error:{code:string;message?:string}|null;stall:{stopReason:string;message:string|null;at:number}|null};
+export type TaskDetail={id:string;source:string;status:string;createdAt:number;result:unknown;events:{at:number;kind:string}[];attempts:TaskAttempt[];execution?:TaskExecution;stop?:{sentAt:number|null;acknowledged:boolean}|null};
 export type Origin=NonNullable<Session["managed"]>&{attempt:string;sessionId:string};
 export const api = {
   origins:(entry:HostEntry,keys:string[])=>request<Origin[]>(entry,"/operator/session-origins",{method:"POST",body:JSON.stringify({keys})}),
