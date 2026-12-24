@@ -49,7 +49,7 @@ Each adapter has its own delivery mechanism, delivery check and minimum harness 
 Switchboard's own adapters were removed in December 2026: `codex-v1`, `vibe-v1`, `pi-v1`, `claude-v1`, the title and attention hooks, `delivery-checks.json`, and the `/delivery-checks` and `/task-delivery/*` routes.
 
 - **Hosts.** Enable the Bridge in `host.json` (`"bridge": { "enabled": true, "tasks": true }`). Without it, sessions are plain terminals with no titles, conversation tracking or delivery, and task launches are refused.
-- **Task callers.** `initialPrompt` is refused. Send `prompt` in the task request, or send the first delivery yourself. A Pi task with a `tools` list is held for now, because the Pi adapter cannot yet remove native tools. On other harnesses, `tools` filters the task's MCP servers as before. The `receive_followup` tool is gone.
+- **Task callers.** `initialPrompt` is refused. Send `prompt` in the task request, or send the first delivery yourself. A Pi task's `tools` list still removes every other tool, now through the adapter's tool policy. On other harnesses, `tools` filters the task's MCP servers as before. The `receive_followup` tool is gone.
 - **Running sessions.** A terminal launched before the upgrade keeps running, but its old adapter can no longer claim deliveries or report titles. Restart it (or resume its conversation) to move it onto the Bridge.
 - **`SWITCHBOARD_DELIVERY_TOKEN`** is no longer set. `/sessions/{id}/deliveries` takes the host token only.
 

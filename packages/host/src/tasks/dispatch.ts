@@ -26,8 +26,8 @@ function canLaunch(health: unknown, option: LaunchOption, harness?: string, tool
     && a.bridge.installed === true && Array.isArray(a.bridge.capabilities)
     && TASK_CAPABILITIES.every(c => (a.bridge as { capabilities: unknown[] }).capabilities.includes(c))
     && (harness === undefined || harnessOf(String(a.bridge.adapter)) === harness)
-    // See sessions.ts: Pi cannot take a tool list through its adapter yet.
-    && !(tools && a.bridge.adapter === "pi"));
+    // A Pi task's tool list is enforced by its adapter's toolPolicy (see sessions.ts toolPolicyFor).
+    && !(tools && a.bridge.adapter === "pi" && !(a.bridge as { capabilities: unknown[] }).capabilities.includes("toolPolicy")));
 }
 
 async function hostRequest(target: Destination, route: string, body?: unknown, method?: string) {

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { SessionBackend, SessionHandle, SpawnRequest } from "../src/backends/types.ts";
-import { SessionManager, resumeArgs } from "../src/sessions.ts";
+import { SessionManager, resumeArgs, toolPolicyFor } from "../src/sessions.ts";
 import { titleHarness } from "../src/titles.ts";
 
 // POST /sessions with resume: { conversationId } reopens a saved harness conversation in an
@@ -71,4 +71,11 @@ test("a resume refuses prompts, task bindings and mode-changing arguments", () =
   assert.throws(() => sessions.create({ agent: "claude", cwd: dir, resume, extraArgs: ["--print", "x"] }), /only startup options/);
   sessions.create({ agent: "claude", cwd: dir, resume, extraArgs: ["--model", "opus"] });
   assert.deepEqual(created[0]!.args.slice(0, 4), ["--model", "opus", "--resume", ID]);
+});
+
+test("a Pi task's tool list becomes an allow list on every task server; other harnesses get none", () => {
+  const binding = { tools: ["report_result", "search"], servers: [{ name: "switchboard" }, { name: "jobs" }] };
+  assert.deepEqual(toolPolicyFor("pi", binding)!.allow, ["switchboard.report_result", "switchboard.search", "jobs.report_result", "jobs.search"]);
+  assert.equal(toolPolicyFor("claude-code", binding), undefined);
+  assert.equal(toolPolicyFor("pi", { servers: binding.servers }), undefined);
 });

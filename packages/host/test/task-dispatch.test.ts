@@ -217,18 +217,22 @@ test("a failed turn the worker reports reads as stalled until the next turn star
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a Pi task with a tool list is held: its adapter cannot remove native tools yet", async () => {
+test("a Pi task with a tool list needs toolPolicy on the worker's adapter", async () => {
   const { parseLaunchRequest } = await import("../src/tasks/launch-request.js");
-  const store = new TaskStore(":memory:");
-  try {
-    const task = store.accept("app", parseLaunchRequest({ harness: "pi", prompt: "x", tools: ["get_task"], idempotencyKey: "pi-tools" })!);
-    await store.dispatcher(config, async (target, route, body) => {
-      if (target.url === "http://alpha") throw Error("offline");
-      assert.equal(body, undefined, "no create");
-      return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
-    }).launch(task.id);
-    assert.equal(store.lookup("app", task.id)?.attempts.length, 0);
-  } finally { store.close(); }
+  for (const [caps, launches] of [[["launch", "deliver", "mcp"], 0], [["launch", "deliver", "mcp", "toolPolicy"], 1]] as const) {
+    const store = new TaskStore(":memory:");
+    let created = 0;
+    try {
+      const task = store.accept("app", parseLaunchRequest({ harness: "pi", prompt: "x", tools: ["get_task"], idempotencyKey: "pi-tools" })!);
+      await store.dispatcher(config, async (target, route, body) => {
+        if (target.url === "http://alpha") throw Error("offline");
+        if (route === "/health") return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: caps } }] };
+        if (route === "/sessions" && body) { created++; return { id: "p", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey }; }
+        return { state: "delivered", reason: null };
+      }).launch(task.id);
+      assert.equal(created, launches);
+    } finally { store.close(); }
+  }
 });
 
 test("a worker without bridgeTasks, or whose adapter cannot deliver, gets no task", async () => {

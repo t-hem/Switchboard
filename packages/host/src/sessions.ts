@@ -128,6 +128,17 @@ function clampDimension(value: number | undefined, fallback: number): number {
   return Math.min(1000, Math.max(1, Math.floor(value)));
 }
 
+/**
+ * The Bridge tool policy for a task's tool list. A tool list names tools of the task's MCP
+ * servers, and Switchboard's MCP proxy filters each server by it (result-mcp.ts). Pi tasks also
+ * lose every native tool, as they did before the Bridge: the allow list holds only the listed
+ * tools on each task server, so nothing else runs. Other harnesses keep their native tools.
+ */
+export function toolPolicyFor(adapterId: string, binding: { tools?: string[]; servers: { name: string }[] }): { allow: string[] } | undefined {
+  if (adapterId !== "pi" || !binding.tools) return undefined;
+  return { allow: binding.servers.flatMap((s) => binding.tools!.map((t) => `${s.name}.${t}`)) };
+}
+
 export class SessionManager {
   readonly #sessions = new Map<string, SessionRuntime>();
   #shuttingDown = false;
@@ -359,12 +370,8 @@ export class SessionManager {
       if (task) throw new SessionError("No Bridge adapter for this agent", 400);
       return null;
     }
-    // A tool list filters the task's MCP servers (result-mcp.ts). On Pi it also removed native
-    // tools before the Bridge; its adapter cannot yet, so Pi launches with one are refused
-    // rather than run with more tools than asked for.
-    if (task && opts.taskMcp!.tools && adapter.manifest.id === "pi") throw new SessionError("Pi task launches do not take tool lists yet", 400);
     const probed = await bridge.probe(executable, adapterId);
-    const needs = opts.resume ? ["launch", "resume"] : task ? ["launch", "deliver", "mcp"] : ["launch"];
+    const needs = opts.resume ? ["launch", "resume"] : task ? ["launch", "deliver", "mcp", ...(toolPolicyFor(adapter.manifest.id, opts.taskMcp!) ? ["toolPolicy"] : [])] : ["launch"];
     if (task && !(probed?.installed && needs.every((c) => probed.capabilities.includes(c))))
       throw new SessionError(`${adapter.manifest.id} cannot take Bridge task launches here`, 400);
     if (!probed?.installed || !needs.every((c) => probed.capabilities.includes(c))) return null;
@@ -384,6 +391,7 @@ export class SessionManager {
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     const generation = 1;
     const task = opts.taskMcp?.delivery === "bridge-v1" ? opts.taskMcp : undefined;
+    const policy = task && toolPolicyFor(adapter.manifest.id, task);
     const request = {
       session: { id, generation }, executable, cwd, mode: task ? "managed" as const : "interactive" as const,
       extraArgs: [...resolvedAgent.args, ...(opts.extraArgs ?? [])], binding: { socket }, stateDir,
@@ -392,6 +400,7 @@ export class SessionManager {
       // The header is "Bearer <token>" from SWITCHBOARD_MCP_AUTHORIZATION, which the tmux start script
       // derives from the gate's token file (see mcpToken below): never in argv or an adapter-written file.
       ...(task && { mcpServers: task.servers.map((s) => ({ name: s.name, transport: "http" as const, url: s.url, headers: { Authorization: { env: "SWITCHBOARD_MCP_AUTHORIZATION" } } })) }),
+      ...(policy && { toolPolicy: policy, required: ["toolPolicy"] }),
     };
     const env = { ...(this.registry.env as Record<string, string>) };
     let plan;
