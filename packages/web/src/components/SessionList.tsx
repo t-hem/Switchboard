@@ -225,7 +225,10 @@ export function SessionList({
                           }
                           act();
                         }}
+                        // Clicking or tabbing anywhere else, or Escape, disarms it.
+                        onBlur={() => setArming((prev) => (prev === session.id ? null : prev))}
                         onKeyDown={(e) => {
+                          if (e.key === "Escape") { setArming(null); return; }
                           if (e.key !== "Enter" && e.key !== " ") return;
                           e.stopPropagation();
                           if (!armed) {
@@ -298,6 +301,7 @@ function HostHeader({
         <button
           onClick={() => (phase === "armed" ? void restart() : phase === "idle" && setPhase("armed"))}
           onBlur={() => setPhase((p) => (p === "armed" ? "idle" : p))}
+          onKeyDown={(e) => { if (e.key === "Escape") setPhase((p) => (p === "armed" ? "idle" : p)); }}
           disabled={phase === "busy"}
           title={`Restart the ${kept} pinned session${kept === 1 ? "" : "s"} on this host: each is ended and resumed in a new terminal`}
           className={`rounded px-1.5 text-xs ${phase === "armed" ? "bg-amber-900/60 text-amber-100 hover:bg-amber-900" : "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"} disabled:opacity-50`}
