@@ -22,7 +22,7 @@ export type Session = {
   createdAt: number;
   lastOutputAt: number;
   /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
-  delivery?: "codex-v1" | "vibe-v1";
+  delivery?: "codex-v1" | "vibe-v1" | "bridge-v1";
   /** The saved conversation this PTY was launched to resume. */
   resume?: { conversationId: string };
   backend?: "direct" | "tmux";
@@ -43,7 +43,17 @@ export type DeliveryStatus = {
   lastCheck?: { passed: boolean; at: number; detail: string };
 };
 
-export type AgentInfo = { name: string; available: boolean; deliveryAdapter?: string; delivery?: DeliveryStatus };
+/** What this host's Harness Bridge adapter offers for an agent (present on Bridge hosts). */
+export type BridgeProbe = {
+  adapter: string;
+  revision: number;
+  installed: boolean;
+  version?: string;
+  capabilities: string[];
+  reasons?: { capability: string; message: string }[];
+};
+
+export type AgentInfo = { name: string; available: boolean; deliveryAdapter?: string; delivery?: DeliveryStatus; bridge?: BridgeProbe };
 
 export type DeliveryCheckRun = {
   id: string; agent: string; adapter: string; version: string | null;

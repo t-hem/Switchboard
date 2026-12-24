@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api/client.ts";
-import type { HostState, Session } from "../types.ts";
+import type { AgentInfo, HostState, Session } from "../types.ts";
 
 export function NewSessionModal({
   hosts,
@@ -97,8 +97,8 @@ export function NewSessionModal({
             <Field label="Agent">
               <select className={INPUT} value={agent} onChange={(e) => setAgent(e.target.value)}>
                 {available.map((a) => (
-                  <option key={a.name} value={a.name}>
-                    {a.name}
+                  <option key={a.name} value={a.name} title={bridgeSummary(a)}>
+                    {a.name}{a.bridge?.installed && a.bridge.capabilities.includes("launch") ? " · Bridge" : ""}
                   </option>
                 ))}
               </select>
@@ -179,4 +179,12 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       {children}
     </label>
   );
+}
+
+/** Hover text for an agent launched through a Harness Bridge adapter: what it offers and why not more. */
+function bridgeSummary(a: AgentInfo): string | undefined {
+  const b = a.bridge;
+  if (!b?.installed) return undefined;
+  const missing = (b.reasons ?? []).map((r) => `${r.capability}: ${r.message}`);
+  return [`${b.adapter} adapter${b.version ? ` (${b.version})` : ""}`, `offers ${b.capabilities.join(", ")}`, ...missing].join("\n");
 }

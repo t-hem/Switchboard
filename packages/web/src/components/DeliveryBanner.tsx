@@ -13,7 +13,8 @@ export function DeliveryBanner({ states, onDone }: { states: HostState[]; onDone
   const [runs, setRuns] = useState<Record<string, DeliveryCheckRun | { error: string }>>({});
   const off = states.flatMap((state) =>
     (state.health?.agents ?? [])
-      .filter((a) => a.available && a.delivery && a.delivery.status !== "verified")
+      // A Bridge adapter that offers deliver supersedes the legacy version gate on that host.
+      .filter((a) => a.available && a.delivery && a.delivery.status !== "verified" && !a.bridge?.capabilities.includes("deliver"))
       .map((agent) => ({ state, agent, delivery: agent.delivery! })),
   );
   if (off.length === 0) return null;
