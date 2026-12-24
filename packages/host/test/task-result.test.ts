@@ -58,7 +58,7 @@ test("external MCP tools and explicit results are scoped to one durable attempt"
       { app: "secret" },
     )!;
     const body = {
-      harness: "pi",
+      harness: "codex",
       prompt: "Use get_task",
       model: "fixture/cheap",
       label: "test",
@@ -77,20 +77,20 @@ test("external MCP tools and explicit results are scoped to one durable attempt"
     const worker = store.dispatcher(config, async (_target, route, data) => {
       if (route === "/health")
         return {
-          taskMcpVersion: 1,
+          taskMcpVersion:1, bridgeTasks:true,
           sessionBackend: "tmux",
-          agents: [{ name: "pi", available: true, promptHarness: "pi" }],
+          agents: [{ name: "pi", available: true, bridge:{adapter:"codex",installed:true,capabilities:["launch","deliver","mcp"]} }],
         };
+      if (route.endsWith("/deliveries")) return { state: "delivered", reason: null };
       if (data) {
         const launch = data as {
           idempotencyKey: string;
           cwd: string;
           taskMcp: Binding;
-          initialPrompt: string;
           label: string;
         };
         assert.equal(launch.cwd, temp);
-        assert.equal(launch.initialPrompt, body.prompt);
+        assert.equal((launch as { initialPrompt?: string }).initialPrompt, undefined);
         assert.equal(launch.label, body.label);
         assert.ok(!JSON.stringify(data).includes(externalSecret));
         binding = launch.taskMcp;
@@ -157,9 +157,9 @@ test("external MCP tools and explicit results are scoped to one durable attempt"
       .dispatcher(config, async (_target, route, data) => {
         if (route === "/health")
           return {
-            taskMcpVersion: 1,
+            taskMcpVersion:1, bridgeTasks:true,
             sessionBackend: "tmux",
-            agents: [{ name: "pi", available: true, promptHarness: "pi" }],
+            agents: [{ name: "pi", available: true, bridge:{adapter:"codex",installed:true,capabilities:["launch","deliver","mcp"]} }],
           };
         const created = data as { taskMcp: Binding; idempotencyKey: string };
         binding = created.taskMcp;

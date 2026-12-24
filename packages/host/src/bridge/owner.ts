@@ -12,6 +12,8 @@ export type BridgeState = {
   attention: { kind: "approval" | "question"; since: number } | null;
   ready: boolean;
   profile: string | null;
+  /** The last turn's failure, until the next turn starts (a task reports it as stalled). */
+  stall?: { stopReason: string; message: string | null; at: number } | null;
 };
 
 export type OwnerOptions = {
@@ -102,6 +104,15 @@ export class BridgeOwner {
       case "attention.resolved":
         this.#attention.delete(String(d.key));
         this.state = { ...this.state, attention: this.#oldest() };
+        break;
+      case "turn.failed": {
+        const e = (d.error ?? {}) as { code?: unknown; message?: unknown };
+        this.state = { ...this.state, stall: { stopReason: String(e.code ?? "error").slice(0, 32), message: typeof e.message === "string" && e.message.trim() ? e.message.slice(0, 1000) : null, at: Date.now() } };
+        break;
+      }
+      case "turn.started":
+        if (!this.state.stall) return;
+        this.state = { ...this.state, stall: null };
         break;
       case "ready.changed":
         this.state = { ...this.state, ready: d.ready === true };

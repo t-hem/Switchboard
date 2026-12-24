@@ -116,12 +116,10 @@ test("a malformed conversation id is a 400 and leaves nothing behind", async () 
   assert.deepEqual(fs.existsSync(path.join(dir, "bridge")) ? fs.readdirSync(path.join(dir, "bridge")) : [], []);
 });
 
-test("task launches and initial prompts keep the legacy path", async () => {
+test("an initial prompt is refused: the first prompt is a delivery", async () => {
   const { sessions, created } = setup();
-  const s = await sessions.createSession({ agent: "sample", cwd: dir, initialPrompt: "hi" });
-  assert.equal(s.bridge, undefined);
-  assert.equal(created[0]!.executable, harness);
-  await sessions.kill(s.id);
+  await assert.rejects(sessions.createSession({ agent: "sample", cwd: dir, initialPrompt: "hi" }), /as a delivery/);
+  assert.equal(created.length, 0);
 });
 
 /** A minimal adapter that records its launch request and plans the harness itself (a sleep). */
@@ -171,8 +169,9 @@ test("a bridge-v1 task launch is managed, carries MCP servers by SecretRef and h
     assert.ok(!JSON.stringify(req).includes(token), "the token never reaches the adapter");
     assert.equal(created[0]!.mcpToken, token);
     assert.ok(!created[0]!.args.join(" ").includes(token));
+    // Legacy bindings are gone: a task launch is bridge-v1 or nothing.
     await assert.rejects(sessions.createSession({ agent: "fake", cwd: dir, managed: { source: "app", taskId: "t2", kind: "temporary" },
-      taskMcp: { delivery: "bridge-v1", token, tools: ["x"], servers: [] } }), (e: { status?: number }) => e.status === 400);
+      taskMcp: { delivery: "pi-v1" as never, token, servers: [] } }), (e: { status?: number }) => e.status === 400);
   } finally { await sessions.kill(s.id); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

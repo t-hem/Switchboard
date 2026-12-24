@@ -1,8 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { DeliveryVersions } from "./delivery/versions.js";
-import { adapterFile, vibePython } from "./tasks/adapters.js";
 import { promptHarness } from "./tasks/prompt.js";
 import { nanoid } from "nanoid";
 import type { SessionBackend, SessionHandle } from "./backends/types.js";
@@ -14,8 +12,8 @@ import { configDir } from "./config.js";
 import { SCAN_BYTES, extractDisplay } from "./display.js";
 import type { DisplayFields } from "./display.js";
 import { RingBuffer } from "./ringbuffer.js";
-import { SessionDeliveries, SessionDeliveryError, type SessionReceipt } from "./session-delivery.js";
-import { ConversationTitles, attentionFile, claudeAttentionHooks, claudeTitleHook, mergeHooks, readAttention, piTitleExtension, conversationKey, observerFile, prepareObserver, readObservation, titleHarness } from "./titles.js";
+import { SessionDeliveryError, type SessionReceipt } from "./session-delivery.js";
+import { ConversationTitles, conversationKey, observerDir, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
 import type { BridgeAdapters } from "./bridge/adapters.js";
 import { BridgeOwner, type BridgeState } from "./bridge/owner.js";
@@ -88,14 +86,6 @@ type SessionRuntime = {
   exitWaiters: Set<() => void>;
   /** Last scrollback scan, reused until new output or a new terminal title makes it stale. */
   display: { at: number; title: string | undefined; fields: DisplayFields } | null;
-  /** Inode and mtime of the observer file last applied, so an unchanged file is one stat. */
-  observed: string;
-  /**
-   * When the operator last pressed a key that answers a Claude dialog. Claude runs no
-   * hook when a permission prompt is refused (Esc or "No"), so the report it made when
-   * the prompt opened is set aside by the keystroke that closed it instead.
-   */
-  answeredAt: number;
   /** The owner connection to this PTY's Bridge binding, for sessions launched through the Bridge. */
   owner?: BridgeOwner;
 };
@@ -142,10 +132,7 @@ export class SessionManager {
   readonly #sessions = new Map<string, SessionRuntime>();
   #shuttingDown = false;
   readonly #dir = configDir();
-  readonly #versions = DeliveryVersions.in(this.#dir);
   readonly #titles = new ConversationTitles(path.join(this.#dir, "conversation-titles.json"));
-  /** Follow-up delivery to operator-launched PTYs; see session-delivery.ts. */
-  readonly deliveries: SessionDeliveries;
   #bridge: BridgeAdapters | null = null;
   /** Bridge launches still preparing, by idempotency key, so a repeat waits for the first. */
   readonly #preparing = new Map<string, Promise<Session>>();
@@ -157,7 +144,6 @@ export class SessionManager {
     private readonly backend: SessionBackend = createSessionBackend(hostConfig, configDir()),
     private readonly recordExit?: (session:Session)=>void,
   ) {
-    this.deliveries = new SessionDeliveries(hostConfig.token);
     for (const { session, handle } of backend.recover?.() ?? []) this.#register(session, handle);
   }
 
@@ -171,56 +157,41 @@ export class SessionManager {
   }
 
   /**
-   * Remove observer files left by PTYs that ended while no daemon was running. Called
-   * once by the daemon at startup, never from the constructor: tests and the recovery
-   * CLI build managers that do not see every live session.
+   * Remove report files the pre-Bridge title and attention hooks left behind. Nothing
+   * writes them any more, save a PTY launched before the upgrade that is still running.
+   * Called once by the daemon at startup.
    */
   sweepTitleObservers(): void {
     try {
-      const dir = path.dirname(observerFile(this.#dir, "x"));
+      const dir = observerDir(this.#dir);
       for (const name of fs.readdirSync(dir)) {
         const live = this.#sessions.get(name.split(".")[0]!);
         if (!live || live.session.status !== "running") fs.rmSync(path.join(dir, name), { force: true });
       }
-    } catch { /* no observer directory yet */ }
+    } catch { /* no observer directory */ }
   }
 
   list(): Session[] {
     for (const { session, handle } of this.backend.recover?.() ?? []) {
       if (!this.#sessions.has(session.id)) this.#register(session, handle);
     }
-    return [...this.#sessions.values()].map((r) => this.#decorate(this.#observe(r)));
+    return [...this.#sessions.values()].map((r) => this.#decorate(r));
   }
 
   get(id: string): Session | null {
     const runtime = this.#sessions.get(id);
-    return runtime ? this.#decorate(this.#observe(runtime)) : null;
+    return runtime ? this.#decorate(runtime) : null;
   }
 
   /**
-   * Apply the conversation the harness last reported for this PTY.
+   * Apply the conversation a binding reported for this PTY.
    *
    * A changed conversation ID (resume, clear, new) replaces the displayed user title with
    * the one saved for the new conversation, or drops it so the launch and harness
    * titles show through. The first observation instead adopts an existing PTY title for
-   * that conversation, so naming a terminal before its hook reports is not lost, unless
+   * that conversation, so naming a terminal before its binding reports is not lost, unless
    * it reports clear/new/fork: then the named conversation is not the one reported.
    */
-  #observe(runtime: SessionRuntime): SessionRuntime {
-    const { session } = runtime;
-    if (session.status !== "running") return runtime;
-    const file = observerFile(this.#dir, session.id);
-    let stamp: string;
-    // The hook replaces the file by rename, so a new report is always a new inode.
-    try { const st = fs.statSync(file); stamp = `${st.ino}:${st.mtimeMs}`; } catch { return runtime; }
-    if (stamp === runtime.observed) return runtime;
-    runtime.observed = stamp;
-    const seen = readObservation(file);
-    if (!seen) return runtime;
-    this.#applyConversation(runtime, { harness: seen.harness, profile: seen.profile, id: seen.id }, seen.source);
-    return runtime;
-  }
-
   #applyConversation(runtime: SessionRuntime, next: NonNullable<Session["conversation"]>, source: string): void {
     const { session } = runtime;
     const previous = session.conversation;
@@ -243,8 +214,6 @@ export class SessionManager {
   setCustomTitle(id: string, title: string | null): void {
     const runtime = this.#sessions.get(id);
     if (!runtime) throw new SessionError("Unknown session", 404);
-    // Bind the title to whichever conversation is on screen now, not the one before.
-    this.#observe(runtime);
     const { session } = runtime;
     const previous = session.customTitle;
     if (title) session.customTitle = title;
@@ -292,15 +261,15 @@ export class SessionManager {
     const explicit = session.hasLaunchLabel ?? (session.label !== generated);
     let attention: Session["attention"];
     let delivery: Session["delivery"];
+    let stall: Session["stall"];
     if (session.status === "running" && runtime.owner) {
       attention = runtime.owner.state.attention ?? undefined;
       if (runtime.owner.client?.has("deliver") && !session.managed) delivery = "bridge-v1";
       if (runtime.owner.state.title) fields = { ...fields, title: runtime.owner.state.title };
-    } else if (session.status === "running") {
-      const open = readAttention(attentionFile(this.#dir, session.id));
-      if (open && open.since > runtime.answeredAt) attention = open;
+      if (session.managed && runtime.owner.state.stall) stall = runtime.owner.state.stall;
     }
-    return { ...session, ...fields, ...(attention && { attention }), ...(delivery && { delivery }), titles: {
+    // delivery is set only here: a record from before the Bridge may still carry a legacy value.
+    return { ...session, ...fields, ...(attention && { attention }), ...(stall && { stall }), delivery, titles: {
       user: session.customTitle ?? null, harness: fields.title ?? null, external: explicit ? session.label : null,
     } };
   }
@@ -375,13 +344,14 @@ export class SessionManager {
 
   async #bridgeRoute(opts: CreateOptions): Promise<{ adapter: InstalledAdapter; executable: string } | null> {
     const bridge = this.#bridge;
-    const task = opts.taskMcp?.delivery === "bridge-v1";
-    if (!bridge || (opts.taskMcp && !task) || (opts.managed && !task) || opts.initialPrompt !== undefined) {
-      if (task) throw new SessionError("bridge-v1 task launches need a Bridge host and send their prompt as a delivery", 400);
+    if (opts.initialPrompt !== undefined) throw new SessionError("Send the first prompt as a delivery (POST /sessions/:id/deliveries)", 400);
+    const task = !!opts.taskMcp;
+    if (task && opts.taskMcp!.delivery !== "bridge-v1") throw new SessionError("Task launches use delivery bridge-v1", 400);
+    if (opts.managed && !task) throw new SessionError("A managed session needs a task binding", 400);
+    if (!bridge) {
+      if (task) throw new SessionError("Task launches need a Harness Bridge host (host.json bridge.enabled)", 400);
       return null;
     }
-    // Tool names in the task API are harness-specific today, so tool-restricted launches stay legacy.
-    if (task && opts.taskMcp!.tools) throw new SessionError("bridge-v1 task launches do not take tools yet", 400);
     const executable = this.registry.executablePath(opts.agent);
     const adapterId = this.registry.config.agents[opts.agent]?.adapter;
     const adapter = executable ? bridge.forExecutable(executable, adapterId) : null;
@@ -389,6 +359,10 @@ export class SessionManager {
       if (task) throw new SessionError("No Bridge adapter for this agent", 400);
       return null;
     }
+    // A tool list filters the task's MCP servers (result-mcp.ts). On Pi it also removed native
+    // tools before the Bridge; its adapter cannot yet, so Pi launches with one are refused
+    // rather than run with more tools than asked for.
+    if (task && opts.taskMcp!.tools && adapter.manifest.id === "pi") throw new SessionError("Pi task launches do not take tool lists yet", 400);
     const probed = await bridge.probe(executable, adapterId);
     const needs = opts.resume ? ["launch", "resume"] : task ? ["launch", "deliver", "mcp"] : ["launch"];
     if (task && !(probed?.installed && needs.every((c) => probed.capabilities.includes(c))))
@@ -527,7 +501,7 @@ export class SessionManager {
         throw new SessionError("A resumed session takes no initial prompt or task binding", 400);
       const harness = titleHarness(executable);
       const base = [...resolvedAgent.args, ...(opts.extraArgs ?? [])];
-      // Like managed prompts, only startup options: a subcommand could change the CLI's mode.
+      // Only startup options: a subcommand could change the CLI's mode.
       if (base.length && !promptHarness(executable, base))
         throw new SessionError("A resumed session takes only startup options", 400);
       resume = resumeArgs(harness, opts.resume.conversationId);
@@ -556,54 +530,11 @@ export class SessionManager {
 
     const args = [...resolvedAgent.args, ...(opts.extraArgs ?? []), ...resume];
     const env = { ...(this.registry.env as Record<string, string>) };
-    const harness = titleHarness(executable);
-    const usesRelay = harness === "codex" || harness === "vibe";
-    const vibeResume = harness === "vibe" &&
-      ((args.length === 1 && ["--resume", "-c", "--continue"].includes(args[0]!)) ||
-        (args.length === 2 && args[0] === "--resume"));
-    const observeRelay = usesRelay && this.backend.name === "tmux" &&
-      (opts.taskMcp ? opts.taskMcp.delivery === `${harness}-v1` :
-        (vibeResume || opts.resume !== undefined || promptHarness(executable, args) === harness) && this.#versions.forAgent(harness, executable)?.status === "verified");
-    if (harness && (!usesRelay || observeRelay)) {
-      // Cosmetic: a title observer that cannot be prepared must not block the launch.
-      try {
-        const file = prepareObserver(this.#dir, id);
-        env.SWITCHBOARD_TITLE_FILE = file;
-        const attention = attentionFile(this.#dir, id);
-        fs.rmSync(attention, { force: true });
-        env.SWITCHBOARD_ATTENTION_FILE = attention;
-        // Task launches carry their own validated flags; configureMcp adds the observer there.
-        if (opts.taskMcp) { /* configureMcp */ }
-        else if (harness === "codex") {
-          args.unshift(adapterFile("codex-delivery.mjs"), "--session", executable);
-          executable = process.execPath;
-          this.#enableDelivery(session, env, "codex-v1");
-        }
-        else if (harness === "vibe") {
-          const python = vibePython(executable);
-          if (python) {
-            env.VIBE_INVOCATION_BIN ??= executable;
-            args.unshift("-I", adapterFile("vibe_delivery.py"), "--session");
-            executable = python;
-            this.#enableDelivery(session, env, "vibe-v1");
-          }
-        }
-        else if (harness === "pi") args.push("--extension", piTitleExtension());
-        else {
-          const settings = file.replace(/\.json$/, ".settings.json");
-          fs.writeFileSync(settings, JSON.stringify({ hooks: mergeHooks({ SessionStart: [{ hooks: [claudeTitleHook()] }] }, claudeAttentionHooks()) }), { mode: 0o600 });
-          args.push("--settings", settings);
-        }
-      } catch (err) {
-        console.log(`[session ${id}] title observer unavailable: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
+    // A plain PTY: no adapter claims this agent here (or the host has no Bridge). No titles,
+    // conversation or delivery are observed; the terminal is all there is.
     let child: SessionHandle;
     try {
-      child = this.backend.create({
-        session, executable, initialPrompt: opts.initialPrompt, taskMcp:opts.taskMcp, args, env,
-      });
+      child = this.backend.create({ session, executable, args, env });
     } catch (err) {
       // A failed create can leave a durable interrupted intent. Surface it immediately.
       for (const recovered of this.backend.recover?.() ?? []) {
@@ -616,18 +547,6 @@ export class SessionManager {
     this.#register(session, child);
     console.log(`[session ${id}] spawned ${opts.agent} (pid ${child.pid}) in ${cwd}`);
     return session;
-  }
-
-  /**
-   * An operator PTY whose adapter accepts follow-up prompts. Processes inside it (and the
-   * adapter) find their session and a token valid for it alone in the environment.
-   */
-  #enableDelivery(session: Session, env: Record<string, string>, adapter: "codex-v1" | "vibe-v1"): void {
-    session.delivery = adapter;
-    env.SWITCHBOARD_SESSION_ID = session.id;
-    env.SWITCHBOARD_DELIVERY_ORIGIN = "http://127.0.0.1:" + this.hostConfig.port;
-    env.SWITCHBOARD_DELIVERY_PATH = `/sessions/${session.id}/delivery/`;
-    env.SWITCHBOARD_DELIVERY_TOKEN = this.deliveries.token(session.id);
   }
 
   /** Mode and creation time of deliveries made through a binding, which it does not report. */
@@ -670,12 +589,6 @@ export class SessionManager {
     });
   }
 
-  /** Whether a follow-up prompt can be queued for this PTY. */
-  acceptsDelivery(id: string): boolean {
-    const session = this.#sessions.get(id)?.session;
-    return !!session && session.status === "running" && !!session.delivery && !session.managed;
-  }
-
   #register(session: Session, child: SessionHandle): void {
     const id = session.id;
     const runtime: SessionRuntime = {
@@ -685,8 +598,6 @@ export class SessionManager {
       subscribers: new Set(),
       exitWaiters: new Set(),
       display: null,
-      observed: "",
-      answeredAt: 0,
     };
     this.#sessions.set(id, runtime);
     if (session.status === "exited") this.recordExit?.(session);
@@ -714,11 +625,7 @@ export class SessionManager {
       // process that refuses to die stays on record and is reported as an orphan.
       if (!this.backend.persistent) this.ledger.remove(id);
       this.backend.save?.(session);
-      this.deliveries.close(id);
       this.#finishBridge(runtime);
-      // The conversation's title stays in the map; only this PTY's report files go.
-      for (const f of [observerFile(this.#dir, id), observerFile(this.#dir, id).replace(/\.json$/, ".settings.json"), attentionFile(this.#dir, id)])
-        fs.rmSync(f, { force: true });
       this.recordExit?.(session);
       for (const sub of runtime.subscribers) {
         try {
@@ -737,13 +644,9 @@ export class SessionManager {
   write(id: string, data: string): void {
     const runtime = this.#require(id);
     if (runtime.session.status !== "running") return;
-    // Enter, a lone Esc or a number key closes a Claude dialog; arrows and typing do not.
+    // The binding decides what keystrokes mean (e.g. one that answers a dialog).
     const client = runtime.owner?.client;
-    if (client) {
-      // The binding decides what keystrokes mean (e.g. one that answers a dialog).
-      if (client.has("observeInput")) client.observeInput(Buffer.from(data)).catch(() => {});
-    } else if (runtime.session.conversation?.harness === "claude" && (data.includes("\r") || data === "\x1b" || /^[1-9]$/.test(data)))
-      runtime.answeredAt = Date.now();
+    if (client?.has("observeInput")) client.observeInput(Buffer.from(data)).catch(() => {});
     runtime.pty.write(data);
   }
 

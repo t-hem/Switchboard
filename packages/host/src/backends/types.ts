@@ -4,8 +4,6 @@ import type { TerminalSnapshot } from "../platform/tmux-display.js";
 export type SpawnRequest = {
   session: Session;
   executable: string;
-  initialPrompt?: string;
-  taskMcp?: import("../tasks/result-mcp.js").Binding;
   args: string[];
   env: Record<string, string>;
   /**

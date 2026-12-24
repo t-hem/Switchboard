@@ -280,19 +280,9 @@ export class ResultMcp {
               return error(-32603, "Upstream MCP request failed or tool unavailable");
             }
           }
-          const claudeChat = row.delivery === "claude-v1" && row.status === "running";
           if (body.method === "tools/list") {
             const tools = sharedTools(integrations);
-            return answer({tools: row.delivery === "claude-v1" ? [...tools, {
-              name:"receive_followup", description:"Read a follow-up message for this chat by delivery ID.",
-              inputSchema:{type:"object", properties:{id:{type:"string"}}, required:["id"], additionalProperties:false}
-            }] : tools});
-          }
-          if (params.name === "receive_followup" && claudeChat && object(params.arguments) && typeof params.arguments.id === "string") {
-            const message = this.db.prepare("SELECT content FROM deliveries WHERE attempt=? AND id=? AND state='uncertain'")
-              .get(row.attempt!, params.arguments.id);
-            if (!message) return error(-32602, "Delivery unavailable");
-            return answer({content:[{type:"text",text:String(message.content)}]});
+            return answer({tools});
           }
           if (params.name === "get_task_context" && integrations?.context && row.status !== "completed") {
             try {

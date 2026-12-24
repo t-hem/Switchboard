@@ -1,13 +1,12 @@
-import { isDeliveryAdapter } from "./adapters.js";
 import { digest, sharedTools, type Binding } from "./result-mcp.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { SessionError } from "../sessions.js";
 import type { TaskRequest } from "./intake.js";
-import { initialPrompt, promptHarness } from "./prompt.js";
+import { initialPrompt } from "./prompt.js";
 import { optionsFor, type Destination, type LaunchOption, type TaskLaunch } from "./routing.js";
 
-type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string; exitCode?: unknown};
+type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string; exitCode?: unknown; stall?: unknown};
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -15,10 +14,20 @@ function sessionInfo(value: unknown): value is SessionInfo {
   return record(value) && typeof value.id === "string" && typeof value.idempotencyKey === "string"
     && (value.status === "running" || value.status === "exited");
 }
-function canLaunch(health: unknown, option: LaunchOption) {
-  return record(health) && health.sessionBackend === "tmux" && Array.isArray(health.agents)
-    && health.agents.some(a => record(a) && a.name === option.agent && a.available === true
-      && typeof a.promptHarness === "string" && promptHarness(a.promptHarness, option.args ?? []) === a.promptHarness);
+/** The Bridge capabilities a task launch needs from the agent's adapter on the worker. */
+const TASK_CAPABILITIES = ["launch", "deliver", "mcp"];
+/** Launch requests name a harness; adapters are keyed by id ("claude-code" is "claude" there). */
+const harnessOf = (adapter: string) => adapter === "claude-code" ? "claude" : adapter;
+
+/** The worker takes Bridge task launches for this agent, and for the requested harness if any. */
+function canLaunch(health: unknown, option: LaunchOption, harness?: string, tools?: string[]) {
+  if (!record(health) || health.sessionBackend !== "tmux" || health.taskMcpVersion !== 1 || health.bridgeTasks !== true || !Array.isArray(health.agents)) return false;
+  return health.agents.some(a => record(a) && a.name === option.agent && a.available === true && record(a.bridge)
+    && a.bridge.installed === true && Array.isArray(a.bridge.capabilities)
+    && TASK_CAPABILITIES.every(c => (a.bridge as { capabilities: unknown[] }).capabilities.includes(c))
+    && (harness === undefined || harnessOf(String(a.bridge.adapter)) === harness)
+    // See sessions.ts: Pi cannot take a tool list through its adapter yet.
+    && !(tools && a.bridge.adapter === "pi"));
 }
 
 async function hostRequest(target: Destination, route: string, body?: unknown, method?: string) {
@@ -123,11 +132,30 @@ export class TaskDispatcher {
       try {
         receipt = await this.call(target, "/sessions/" + encodeURIComponent(session) + "/deliveries",
           { content: String(row.content), idempotencyKey: String(row.id), mode: String(row.mode), ...(Number(row.interrupt) ? { interrupt: true } : {}) });
-      } catch { return; /* retried next pass; a rejection that is final arrives as a failed receipt */ }
+      } catch (err) {
+        // 400 and 409 are final (invalid content, or an adapter without this capability such as
+        // interrupt); anything else is retried next pass.
+        if (err instanceof SessionError && (err.status === 400 || err.status === 409))
+          this.db.prepare("UPDATE deliveries SET state='failed',reason=? WHERE id=? AND state IN ('queued','uncertain')")
+            .run("The session refused the delivery (HTTP " + err.status + ")", String(row.id));
+        return;
+      }
       if (!record(receipt) || !["queued", "uncertain", "delivered", "failed"].includes(String(receipt.state))) continue;
       this.db.prepare("UPDATE deliveries SET state=?,reason=?,session=? WHERE id=? AND state IN ('queued','uncertain')")
         .run(String(receipt.state), typeof receipt.reason === "string" ? receipt.reason : null, session, String(row.id));
     }
+  }
+
+  /** Mirrors the worker's report of a failed turn: stalled until the next turn starts. */
+  private stalled(task: string, attempt: string, stall: unknown) {
+    const s = record(stall) && typeof stall.stopReason === "string" ? stall : null;
+    if (!s) { this.db.prepare("DELETE FROM attempt_stalls WHERE attempt=?").run(attempt); return; }
+    const message = typeof s.message === "string" ? s.message.slice(0, 1000) : null;
+    const at = typeof s.at === "number" ? s.at : Date.now();
+    const prior = this.db.prepare("SELECT at FROM attempt_stalls WHERE attempt=?").get(attempt);
+    if (prior && Number(prior.at) === at) return;
+    this.db.prepare("INSERT OR REPLACE INTO attempt_stalls VALUES(?,?,?,?)").run(attempt, String(s.stopReason).slice(0, 32), message, at);
+    this.event(task, ("Harness stalled (" + String(s.stopReason) + ")" + (message ? ": " + message : "")).slice(0, 300));
   }
 
   /** Records observed closure once; a stop request makes it a requested close. */
@@ -173,7 +201,10 @@ export class TaskDispatcher {
         const observed=match??await this.call(target,"/managed-exits/"+encodeURIComponent(key));
         if(!match && (!sessionInfo(observed)||observed.status!=="exited"))throw Error("Attempt missing from inventory");
         this.observe(task, key, observed);
-        if (match && match.status === "running" && JSON.parse(String(attempt.plan)).delivery === "bridge-v1") await this.forward(target, match.id, key);
+        if (match && match.status === "running") {
+          this.stalled(task, key, match.stall);
+          await this.forward(target, match.id, key);
+        }
       } catch { this.uncertain(task); }
     }
     this.expire();
@@ -194,20 +225,12 @@ export class TaskDispatcher {
     let reason = "No permitted launch profile matches this request";
     for (const option of options) {
       const target = this.config.hosts[option.host]!;
-      let delivery:Binding["delivery"];
+      const delivery: Binding["delivery"] = "bridge-v1";
       try {
         const health = await this.call(target, "/health");
-        if (!canLaunch(health, option) || !record(health) || health.taskMcpVersion!==1 || !Array.isArray(health.agents)
-          || (launch && !health.agents.some(a=>a.name===option.agent && a.promptHarness===launch.harness))) {
-          reason = "No available tmux harness supports initial prompt delivery for this profile"; continue;
+        if (!canLaunch(health, option, launch?.harness, launch?.tools)) {
+          reason = "No worker offers Bridge task launches for this profile"; continue;
         }
-        const native = health.agents.find(a=>a.name===option.agent)?.deliveryAdapter;
-        const bridged = health.agents.find(a=>a.name===option.agent)?.bridge;
-        // Bridge task launches are opt-in per worker (host.json bridge.tasks) and take no tool list yet.
-        if (health.bridgeTasks === true && !launch?.tools && record(bridged) && Array.isArray(bridged.capabilities)
-          && ["launch","deliver","mcp"].every(c => (bridged.capabilities as unknown[]).includes(c))) delivery="bridge-v1";
-        else if(isDeliveryAdapter(native)) delivery=native;
-        else if(health.piDeliveryVersion===1 && health.agents.some(a=>a.name===option.agent && a.promptHarness==="pi")) delivery="pi-v1";
       } catch { reason = "Configured launch host unavailable"; continue; }
       if (this.stopped) { this.rejectLaunch(task,"Launch worker stopping"); return; }
       const claim = this.claim(task, option, target.url, delivery);
@@ -221,11 +244,11 @@ export class TaskDispatcher {
       const prompt = launch ? (request.instructions || undefined) : initialPrompt(request);
       // A Bridge session receives its prompt as its first delivery: confirmed by a receipt, and
       // never part of an argv or the tmux protocol.
-      if (delivery === "bridge-v1" && prompt) this.db.prepare(`INSERT INTO deliveries(id,task,attempt,session,caller,retry_key,content,mode,interrupt,state,created)
+      if (prompt) this.db.prepare(`INSERT INTO deliveries(id,task,attempt,session,caller,retry_key,content,mode,interrupt,state,created)
         VALUES(?,?,?,'',?,'initial-prompt',?,'immediate',0,'queued',?)`).run(randomUUID().replace(/-/g,""),task,key,String(row.source),prompt,Date.now());
       try {
         const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
-          requiredBackend: "tmux", initialPrompt: delivery === "bridge-v1" ? undefined : prompt, extraArgs: option.args ?? [], label: launch?.label, idempotencyKey: key });
+          requiredBackend: "tmux", extraArgs: option.args ?? [], label: launch?.label, idempotencyKey: key });
         this.observe(task, key, session);
       } catch (error) {
         if (error instanceof SessionError) {

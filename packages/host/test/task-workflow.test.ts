@@ -52,10 +52,11 @@ test("shared tools preserve approval decisions, gated lineage and application-sp
     const worker = store.dispatcher(config, async (_target, route, data) => {
       if (route === "/health")
         return {
-          taskMcpVersion: 1,
+          taskMcpVersion:1, bridgeTasks:true,
           sessionBackend: "tmux",
-          agents: [{ name: "pi", available: true, promptHarness: "pi" }],
+          agents: [{ name: "pi", available: true, bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]} }],
         };
+      if (route.endsWith("/deliveries")) return { state: "delivered", reason: null };
       if (data) {
         const input = data as { idempotencyKey: string; taskMcp: { token: string } };
         key = input.idempotencyKey;

@@ -26,6 +26,8 @@ export type Session = {
   lastOutputAt: number;
   /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
   delivery?: "codex-v1" | "vibe-v1" | "bridge-v1";
+  /** A managed session's last failed turn, until the next turn starts. Derived, never stored. */
+  stall?: { stopReason: string; message: string | null; at: number };
   backend?: "direct" | "tmux";
   recovery?: string;
   /**
@@ -125,13 +127,9 @@ export type HealthResponse = {
   platform: NodeJS.Platform;
   version: string;
   agents: {
-    name: string; available: boolean; promptHarness?: import("./tasks/prompt.js").PromptHarness;
+    name: string; available: boolean;
     /** The Bridge adapter for this agent's executable and what its probe reported (Bridge hosts only). */
     bridge?: import("./bridge/adapters.js").BridgeProbe;
-    /** The adapter follow-up delivery uses on this host, when one is enabled. */
-    deliveryAdapter?: string;
-    /** Why a version-gated adapter is on or off: installed version against verified versions. */
-    delivery?: import("./delivery/versions.js").DeliveryStatus;
   }[];
   sessionCount: number;
   /** Which backend this host spawns into. A display fact about the host, so the

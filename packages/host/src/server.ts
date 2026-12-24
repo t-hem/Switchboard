@@ -1,11 +1,9 @@
 import { isDeliveryAdapter } from "./tasks/adapters.js";
-import { DeliveryVersions } from "./delivery/versions.js";
 import fs from "node:fs";
 import { object, toolName } from "./tasks/launch-request.js";
 import type { Binding } from "./tasks/result-mcp.js";
 import path from "node:path";
 import { configDir } from "./config.js";
-import { promptHarness } from "./tasks/prompt.js";
 import { authorizeIntake, submission, registerTaskIntake } from "./tasks/intake.js";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
@@ -62,9 +60,6 @@ export type ServerDeps = {
   claims: ClaimRegistry;
   exits?:import("./tasks/managed-exits.js").ManagedExits;
   version: string;
-  /** Defaults to delivery-checks.json in the config directory. */
-  deliveryVersions?: import("./delivery/versions.js").DeliveryVersions;
-  deliveryChecks?: import("./delivery/runner.js").DeliveryCheckRunner;
   /** Present when host.json enables the Bridge. */
   /** Keep-active catalog (Harness Bridge S6); present with the Bridge. */
   keep?: import("./persistence.js").KeepActive;
@@ -107,7 +102,6 @@ function asStringArray(v: unknown): string[] | undefined {
 }
 
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
-  const deliveryVersions = deps.deliveryVersions ?? DeliveryVersions.in(configDir());
   const app = Fastify({ logger: false });
 
   // The token is the gate and the tailnet is the network boundary, so the browser
@@ -175,7 +169,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     store.recoverIntake();
     taskStore = store;
     store.mcp.register(app,launchConfig);
-    store.deliveries.registerAdapter(app,launchConfig);
     if(launchConfig && !launchConfig.mcpBaseUrl && Object.values(launchConfig.hosts).every(host =>
       ["localhost","127.0.0.1","[::1]"].includes(new URL(host.url).hostname)))
       launchConfig.mcpBaseUrl="http://127.0.0.1:"+deps.hostConfig.port;
@@ -195,17 +188,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     hostLabel: deps.hostConfig.hostLabel,
     platform: process.platform,
     version: deps.version,
-    agents: deps.registry.list().map(agent => {
-      const def = deps.registry.resolved(agent.name);
-      const harness = def && deps.hostConfig.sessionBackend === "tmux" && promptHarness(def.cmd, def.args);
-      const executable = deps.registry.executablePath(agent.name) ?? "";
-      // Version-sensitive adapters are enabled only for a version that passed the
-      // delivery check; `delivery` says why one is off. See delivery/versions.ts.
-      const delivery = harness ? deliveryVersions.forAgent(harness, executable) : undefined;
-      const native = delivery?.status === "verified" ? delivery.adapter : undefined;
-      return harness ? { ...agent, promptHarness: harness, deliveryAdapter:native, ...(delivery && { delivery }) } : agent;
-    }),
-    taskHistory:!!taskStore, taskMcpVersion:1, piDeliveryVersion:1,
+    agents: deps.registry.list(),
+    taskHistory:!!taskStore, taskMcpVersion:1,
     sessionCount: deps.sessions.count,
     sessionBackend: deps.hostConfig.sessionBackend ?? "direct",
   }));
@@ -539,16 +523,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           return live;
         }
       }
-      if (body.initialPrompt !== undefined || body.taskMcp !== undefined) {
-        const def = deps.registry.resolved(agent);
-        const extra = asStringArray(body.extraArgs);
-        if (deps.hostConfig.sessionBackend !== "tmux" || !def || (body.extraArgs !== undefined && !extra)
-          || !promptHarness(def.cmd, [...def.args, ...(extra ?? [])]))
-          throw new SessionError("Unsupported interactive prompt configuration", 400);
-        if (body.initialPrompt !== undefined && (typeof body.initialPrompt !== "string" || !body.initialPrompt.length || body.initialPrompt.includes("\0")
-          || Buffer.byteLength(body.initialPrompt) > 96 * 1024))
-          throw new SessionError("Invalid initial prompt", 400);
-      }
+      if (body.initialPrompt !== undefined) throw new SessionError("Send the first prompt as a delivery (POST /sessions/:id/deliveries)", 400);
+      if (body.taskMcp !== undefined && deps.hostConfig.sessionBackend !== "tmux") throw new SessionError("Task launches need the tmux backend", 400);
       if(body.taskMcp!==undefined) {
         const binding=body.taskMcp;
         if(!object(binding) || (binding.delivery!==undefined && !isDeliveryAdapter(binding.delivery)) || typeof binding.token!=="string" || !/^[A-Za-z0-9_-]{40,64}$/.test(binding.token)
@@ -570,7 +546,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const session = await deps.sessions.createSession({
         managed:managed===undefined?undefined:{source:managed.source as string,taskId:managed.taskId as string,kind:managed.kind as "temporary"|"permanent"},
         taskMcp:body.taskMcp as Binding|undefined,
-        initialPrompt: asString(body.initialPrompt),
         agent,
         cwd,
         cols: asNumber(body.cols),
@@ -659,19 +634,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
     // Process bookkeeping (not session history): pids this daemon spawned that
     // outlived a previous, unclean shutdown.
-    // Run an adapter's delivery check against the installed harness (about a minute).
-    // For operators and monitors that notice an unverified version; results land in
-    // /health and delivery-checks.json.
-    if (deps.deliveryChecks) {
-      const checks = deps.deliveryChecks;
-      api.get("/delivery-checks", async () => checks.list());
-      api.post<{ Params: { agent: string } }>("/delivery-checks/:agent", async (req, reply) => {
-        const started = checks.start(req.params.agent);
-        if ("error" in started) return reply.code(started.status).send({ error: started.error });
-        return reply.code(202).send(started);
-      });
-    }
-
     api.get("/orphans", async () => deps.ledger.orphans);
 
     api.post<{ Body: KillOrphansBody }>("/orphans/kill", async (req) => {

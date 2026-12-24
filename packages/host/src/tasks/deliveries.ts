@@ -1,8 +1,6 @@
 import { isDeliveryAdapter, deliveryAdapters } from "./adapters.js";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { FastifyInstance } from "fastify";
-import { bearerToken } from "../auth.js";
 import { object } from "./launch-request.js";
 import { transaction, validText } from "./workflow.js";
 import type { TaskLaunch } from "./routing.js";
@@ -83,8 +81,6 @@ export class Deliveries {
         reason = "Task closed before delivery";
       else if (!isDeliveryAdapter(JSON.parse(String(row.plan ?? "null"))?.delivery))
         reason = "Session has no supported chat delivery adapter";
-      else if (interrupt && JSON.parse(String(row.plan)).delivery !== "pi-v1")
-        reason = "Harness does not support interruption";
       const id = randomUUID();
       this.db
         .prepare(
@@ -112,111 +108,5 @@ export class Deliveries {
     return this.db
       .prepare("SELECT " + view + " FROM deliveries WHERE id=? AND task=? AND session=? AND caller=?")
       .get(id, target.task, target.session, caller);
-  }
-  registerAdapter(app: FastifyInstance, config?: TaskLaunch) {
-    app.post("/task-delivery/:operation", { bodyLimit: 4096 }, async (req, reply) => {
-      const token = bearerToken(req.headers.authorization);
-      if (req.headers.origin || !token) return reply.code(401).send({ error: "Invalid adapter credential" });
-      const claimed = transaction(this.db, () => {
-        const attempt = this.db
-          .prepare(
-            `SELECT a.id,json_extract(a.plan,'$.delivery') AS adapter,t.status,t.source,s.expires FROM attempt_tokens k JOIN task_attempts a ON a.id=k.attempt
-        JOIN tasks t ON t.id=a.task_id LEFT JOIN launch_slots s ON s.task=t.id WHERE k.hash=? AND json_extract(a.plan,'$.delivery') IN (${adaptersSql},'pi-retired')
-        AND a.id=(SELECT id FROM task_attempts WHERE task_id=t.id ORDER BY rowid DESC LIMIT 1)`,
-          )
-          .get(createHash("sha256").update(token).digest("hex"));
-        if (!attempt) throw reject(401, "Invalid adapter credential");
-        const body = req.body,
-          operation = (req.params as { operation: string }).operation;
-        if (!object(body)) throw reject(400, "Expected adapter payload");
-        if (operation === "retire") {
-          this.db
-            .prepare("UPDATE task_attempts SET plan=json_set(plan,'$.delivery','pi-retired') WHERE id=?")
-            .run(attempt.id!);
-          this.db
-            .prepare(
-              "UPDATE deliveries SET state='failed',reason='Harness chat detached' WHERE attempt=? AND state='queued'",
-            )
-            .run(attempt.id!);
-          return;
-        }
-        if (operation === "claim") {
-          if (typeof body.idle !== "boolean") throw reject(400, "Expected harness readiness");
-          if (!isDeliveryAdapter(attempt.adapter) || attempt.status !== "running" || attempt.expires !== -1) return;
-
-          const rows = this.db
-            .prepare(
-              `SELECT id,caller,content,mode,interrupt FROM deliveries WHERE attempt=? AND state='queued'
-            AND (?=1 OR interrupt=1) ORDER BY CASE mode WHEN 'immediate' THEN 0 ELSE 1 END,rowid`,
-            )
-            .iterate(attempt.id!, Number(body.idle));
-          for (const row of rows) {
-            if (
-              (row.caller !== attempt.source &&
-                !config?.applications[String(attempt.source)]?.deliveryCallers?.includes(
-                  String(row.caller),
-                )) ||
-              (row.interrupt && !config?.applications[String(row.caller)]?.allowDeliveryInterrupt)
-            ) {
-              this.db
-                .prepare("UPDATE deliveries SET state='failed',reason='Caller permission revoked' WHERE id=?")
-                .run(row.id!);
-              continue;
-            }
-            const receipt = randomUUID();
-            this.db
-              .prepare(
-                "UPDATE deliveries SET state='uncertain',reason='Awaiting harness acknowledgement',receipt=? WHERE id=?",
-              )
-              .run(receipt, row.id!);
-            return { id: row.id, content: row.content, interrupt: !!row.interrupt, receipt };
-          }
-          return;
-        }
-        if (operation === "turn") {
-          // The harness's agent run settled. A stop reason marks it stalled until the next run starts.
-          if (body.stopReason === null) {
-            this.db.prepare("DELETE FROM attempt_stalls WHERE attempt=?").run(attempt.id!);
-            return;
-          }
-          if (!validText(body.stopReason, 32) || (body.message !== undefined && typeof body.message !== "string"))
-            throw reject(400, "Invalid turn report");
-          if (attempt.status !== "running") return;
-          const message = typeof body.message === "string" && body.message.trim() ? body.message.slice(0, 1000) : null;
-          this.db.prepare("INSERT OR REPLACE INTO attempt_stalls VALUES(?,?,?,?)").run(attempt.id!, body.stopReason, message, Date.now());
-          this.db.prepare("INSERT INTO task_events SELECT task_id,?,? FROM task_attempts WHERE id=?")
-            .run(Date.now(), ("Harness stalled (" + body.stopReason + ")" + (message ? ": " + message : "")).slice(0, 300), attempt.id!);
-          return;
-        }
-        if (operation !== "ack") throw reject(404, "Unknown operation");
-        if (
-          !validText(body.id, 128) ||
-          !validText(body.receipt, 128) ||
-          (body.outcome !== "delivered" && body.outcome !== "deferred" && body.outcome !== "failed")
-        )
-          throw reject(400, "Invalid acknowledgement");
-        const row = this.db
-          .prepare("SELECT state FROM deliveries WHERE attempt=? AND id=? AND receipt=?")
-          .get(attempt.id!, body.id, body.receipt);
-        if (!row) throw reject(409, "Stale receipt");
-        if (row.state === "uncertain") {
-          const state =
-            body.outcome === "delivered"
-              ? "delivered"
-              : body.outcome !== "failed" && isDeliveryAdapter(attempt.adapter) &&
-                  attempt.expires === -1 &&
-                  ["running", "reconciling", "paused"].includes(String(attempt.status))
-                ? "queued"
-                : "failed";
-          this.db
-            .prepare(
-              "UPDATE deliveries SET state=?,reason=?,receipt=CASE WHEN ?='queued' THEN NULL ELSE receipt END WHERE id=?",
-            )
-            .run(state, state === "failed" ? "Harness rejected the delivery or the session ended" : null, state, body.id);
-        }
-        return;
-      });
-      return claimed ?? reply.code(204).send();
-    });
   }
 }

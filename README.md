@@ -21,14 +21,12 @@ Use the pencil beside a session in **Hosts** or **Applications** to name it acro
 
 | Harness | Start another conversation | Restore a name |
 | --- | --- | --- |
-| Claude Code | `/clear` | Select the named conversation in `/resume`. The SessionStart hook requires workspace trust. |
+| Claude Code | `/clear` | Select the named conversation in `/resume`. |
 | Pi | `/new` | Select the named session in `/resume`. A fork gets its own ID. |
-| Codex | `/clear` | Select the original thread in `/resume`. The name returns before another message. A fork gets its own ID. |
-| Vibe | `/clear` or `/new` | Select the original conversation in `/resume`. Browsing the picker keeps the current title. On 3.2.3, `/fork` creates a child for another terminal and leaves the parent's title in place. |
+| Codex | `/clear` | Select the original thread in `/resume`. A fork gets its own ID. |
+| Vibe | `/clear` or `/new` | Select the original conversation in `/resume`. |
 
-Titles follow the harness conversation across PTYs on the **same host and profile**. The host stores them in `conversation-titles.json` beside `host.json`. For a terminal launched before its observer was installed, resume the conversation in a newly launched terminal and name it there once.
-
-Codex and Vibe tracking requires a supported launch of the standard executable on a Linux tmux host with a verified adapter. Each observed terminal uses a dedicated app-server. Codex features that need its shared server, such as `codex queue`, may be unavailable there. Manual Vibe terminals use the normal Vibe home, while managed Vibe tasks use a private session store. Check the installed version and adapter status in the [harness support guide](FOLLOW-UP-DELIVERY.md#verified-versions).
+Titles follow the harness conversation across PTYs on the **same host and profile**. The host stores them in `conversation-titles.json` beside `host.json`. Conversations, harness titles and attention come from the session's [Harness Bridge](https://github.com/t-hem/harness-bridge) binding, so they need a host with `bridge.enabled` and an adapter that claims the agent (see `agents[].bridge` in `GET /health`). An agent without one runs as a plain terminal. Its row shows the generated label and any name you give it. A launcher that wraps a harness under another name sets `"adapter"` in its `agents.json` entry, for example `{ "cmd": "claude-2", "adapter": "claude-code" }`.
 
 ## Requirements
 

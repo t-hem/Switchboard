@@ -10,7 +10,7 @@ function attachWorker(store:TaskStore) {
     hosts:{local:{url:"http://localhost",token:"fixture"}}, applications:{},
     genericWorker:{host:"local",cwd:"/tmp",agents:()=>["pi"],reservedSources:[]}
   }, async (_target,route,body) => route === "/health"
-    ? {taskMcpVersion:1,sessionBackend:"tmux",agents:[{name:"pi",available:true,promptHarness:"pi"}]}
+    ? {taskMcpVersion:1, bridgeTasks:true,sessionBackend:"tmux",agents:[{name:"pi",available:true,bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]}}]}
     : {id:"pty-"+(body as {idempotencyKey:string}).idempotencyKey, status:"running",idempotencyKey:(body as {idempotencyKey:string}).idempotencyKey});
 }
 
@@ -114,7 +114,7 @@ test("a refused request releases its identifiers and never launches in the backg
   let creates = 0;
   let session: {id:string;status:string;idempotencyKey:string} | undefined;
   const worker = store.dispatcher(cfg,async (_target,route,body)=>{
-    if (route === "/health") return {taskMcpVersion:1,sessionBackend:"tmux",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
+    if (route === "/health") return {taskMcpVersion:1, bridgeTasks:true,sessionBackend:"tmux",agents:[{name:"pi",available:true,bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]}}]};
     if (!body) return session ? [session] : [];
     return session = {id:"pty-"+(++creates),status:"running",idempotencyKey:(body as {idempotencyKey:string}).idempotencyKey};
   });

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,7 +6,7 @@ import test from "node:test";
 
 import type { SessionBackend, SessionHandle, SpawnRequest } from "../src/backends/types.ts";
 import { SessionManager, resumeArgs } from "../src/sessions.ts";
-import { adapterFile } from "../src/tasks/adapters.ts";
+import { titleHarness } from "../src/titles.ts";
 
 // POST /sessions with resume: { conversationId } reopens a saved harness conversation in an
 // operator PTY, using each harness's own interactive resume command.
@@ -38,43 +37,31 @@ test("each harness resumes with its own interactive command", () => {
     assert.throws(() => resumeArgs("claude", bad), /full conversation ID/);
 });
 
-test("a Claude resume keeps its account launcher and title hook", () => {
-  const { sessions, created } = setup("/usr/local/bin/claude-2");
-  const session = sessions.create({ agent: "claude 2", cwd: dir, resume: { conversationId: ID } });
-  assert.deepEqual(created[0]!.args.slice(0, 2), ["--resume", ID]);
-  assert.equal(created[0]!.args[2], "--settings");
-  assert.equal(created[0]!.initialPrompt, undefined);
-  assert.deepEqual(session.resume, { conversationId: ID });
+test("a resume launches the harness's own command and nothing else when no adapter claims it", () => {
+  for (const [bin, agent, args] of [
+    ["/usr/local/bin/claude-2", "claude 2", ["--resume", ID]],
+    ["/usr/local/bin/pi", "pi", ["--session", ID]],
+    ["/usr/local/bin/codex", "codex", ["resume", ID]],
+  ] as const) {
+    const { sessions, created } = setup(bin, "tmux");
+    const session = sessions.create({ agent, cwd: dir, resume: { conversationId: ID } });
+    assert.equal(created[0]!.executable, bin);
+    assert.deepEqual(created[0]!.args, args);
+    assert.deepEqual(session.resume, { conversationId: ID });
+    assert.equal(session.delivery, undefined);
+  }
 });
 
-test("a Pi resume opens the session by ID, not the picker", () => {
-  const { sessions, created } = setup("/usr/local/bin/pi");
-  sessions.create({ agent: "pi", cwd: dir, resume: { conversationId: ID } });
-  assert.deepEqual(created[0]!.args.slice(0, 3), ["--session", ID, "--extension"]);
-});
-
-test("a verified Codex resume goes through the delivery adapter", () => {
-  const binary = path.join(dir, "codex");
-  fs.writeFileSync(binary, "#!/bin/sh\necho codex-cli 0.177.4\n", { mode: 0o700 });
-  const { sessions, created } = setup(binary, "tmux");
-  const session = sessions.create({ agent: "codex", cwd: dir, resume: { conversationId: ID } });
-  assert.deepEqual(created[0]!.args, [adapterFile("codex-delivery.mjs"), "--session", binary, "resume", ID]);
-  assert.equal(session.delivery, "codex-v1");
-});
-
-test("a PTY already showing the conversation is returned instead of a second launch", () => {
-  const { sessions, created } = setup("/usr/local/bin/claude-2");
-  const first = sessions.create({ agent: "claude 2", cwd: dir, resume: { conversationId: ID } });
-  execFileSync(process.execPath, [adapterFile("session-start-title.mjs"), "claude"], {
-    input: JSON.stringify({ session_id: ID, source: "resume", hook_event_name: "SessionStart" }),
-    env: { SWITCHBOARD_TITLE_FILE: created[0]!.env.SWITCHBOARD_TITLE_FILE!, CLAUDE_CONFIG_DIR: "/p/claude-2" },
-  });
-  assert.equal(sessions.get(first.id)!.conversation!.id, ID);
-  assert.equal(sessions.liveConversation("claude 2", ID)!.id, first.id);
-  assert.equal(sessions.create({ agent: "claude 2", cwd: dir, resume: { conversationId: ID } }).id, first.id);
-  assert.equal(created.length, 1);
-  // Another account's launcher is a different conversation store.
-  assert.equal(sessions.liveConversation("claude", ID), null);
+test("launchers are matched to their harness by name", () => {
+  assert.equal(titleHarness("/x/claude"), "claude");
+  assert.equal(titleHarness("/x/claude-2"), "claude");
+  assert.equal(titleHarness("C:\\x\\claude.cmd"), "claude");
+  assert.equal(titleHarness("/x/codex"), "codex");
+  assert.equal(titleHarness("/x/claudette"), undefined);
+  const { sessions, created } = setup("/usr/bin/vibe");
+  sessions.create({ agent: "vibe", cwd: process.cwd() });
+  assert.deepEqual(created[0]!.args, []);
+  assert.equal(created[0]!.env.SWITCHBOARD_TITLE_FILE, undefined);
 });
 
 test("a resume refuses prompts, task bindings and mode-changing arguments", () => {

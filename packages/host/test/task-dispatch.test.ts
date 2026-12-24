@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -21,14 +22,16 @@ test("fallback before create, lost acknowledgement and controller restart preser
   const file = path.join(dir,"tasks.sqlite");
   let store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 });
   let creates = 0;
+  const prompts: unknown[] = [];
   let session: { id: string; idempotencyKey: string; status: string } | undefined;
   const call = async (target: {url: string}, route: string, body?: unknown) => {
     if (target.url === "http://alpha") throw Error("offline");
-    if (route === "/health") return { taskMcpVersion:1, sessionBackend: "tmux", agents: [{name:"pi",available:true,promptHarness:"pi"}] };
+    if (route === "/health") return { taskMcpVersion:1, bridgeTasks:true, sessionBackend: "tmux", agents: [{name:"pi",available:true,bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]}}] };
+    if (route.endsWith("/deliveries")) { prompts.push(body); return { state: "delivered", reason: null }; }
     if (body) {
       creates++;
-      const request = body as {idempotencyKey: string; extraArgs: string[]; initialPrompt: string};
-      assert.deepEqual(JSON.parse(request.initialPrompt), { instructions:"demo", context:{} });
+      const request = body as {idempotencyKey: string; extraArgs: string[]; initialPrompt?: string};
+      assert.equal(request.initialPrompt, undefined);
       assert.deepEqual(request.extraArgs, ["--model","cheap"]);
       session = {id:"surviving-pty",status:"running",idempotencyKey:request.idempotencyKey};
       throw Error("reply lost");
@@ -47,6 +50,8 @@ test("fallback before create, lost acknowledgement and controller restart preser
     assert.equal(result.attempts.length,1);
     assert.equal(result.attempts[0]?.session_id,"surviving-pty");
     assert.equal(result.attempts[0]?.host,"b");
+    // The prompt follows the recovered session as its first delivery.
+    assert.deepEqual(JSON.parse(String((prompts[0] as { content: string }).content)), { instructions:"demo", context:{} });
     assert.equal(store.lookup("app",store.accept("app",{version:1,instructions:"again"}).id)?.status,"failed");
     session!.status="exited"; await worker.tick();
     assert.equal(store.lookup("app",task.id)?.status,"awaiting_result");
@@ -75,13 +80,13 @@ test("a direct host cannot service a managed PTY and requests cannot supply perm
   const task = store.accept("app",{version:1,instructions:"fixture"});
   await store.dispatcher(config,async (_target,route) => {
     assert.equal(route,"/health");
-    return {sessionBackend:"direct",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
+    return {sessionBackend:"direct",agents:[{name:"pi",available:true,bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]}}]};
   }).launch(task.id);
   assert.equal(store.lookup("app",task.id)?.status,"failed");
   assert.equal(store.lookup("app",task.id)?.attempts.length,0);
 });
 
-test("a tmux host without the prompt capability holds a task before any create", async () => {
+test("a tmux host without Bridge task launches holds a task before any create", async () => {
   const store = new TaskStore(":memory:");
   try {
     const task = store.accept("app", {version:1, instructions:"needs a prompt"});
@@ -91,7 +96,7 @@ test("a tmux host without the prompt capability holds a task before any create",
     }).launch(task.id);
     const result = store.lookup("app",task.id);
     assert.equal(result?.status,"failed");
-    assert.match(String(result?.events.at(-1)?.kind), /initial prompt delivery/);
+    assert.match(String(result?.events.at(-1)?.kind), /Bridge task launches/);
     assert.equal(result?.attempts.length,0);
   } finally { store.close(); }
 });
@@ -107,7 +112,7 @@ test("operator worker choice persists and explicit task hosts retain precedence"
     const implicit=store.accept("app",{version:1,instructions:"first"});
     const explicit=store.accept("app",{version:1,instructions:"second",execution:{host:"a"}});
     const worker = store.dispatcher(config,async(target,route,data)=>{
-      if(route==="/health")return {taskMcpVersion:1,sessionBackend:"tmux",agents:[{name:"pi",available:true,promptHarness:"pi"}]};
+      if(route==="/health")return {taskMcpVersion:1, bridgeTasks:true,sessionBackend:"tmux",agents:[{name:"pi",available:true,bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]}}]};
       return {id:target.url,idempotencyKey:(data as {idempotencyKey:string}).idempotencyKey,status:"running"};
     });
     await worker.launch(implicit.id);
@@ -127,8 +132,8 @@ test("a bridge-v1 worker gets its prompt as a forwarded delivery, never in the l
   const posted: Record<string, unknown>[] = [];
   const call = async (target: { url: string }, route: string, body?: unknown) => {
     if (target.url === "http://alpha") throw Error("offline");
-    if (route === "/health") return { taskMcpVersion: 1, sessionBackend: "tmux", bridgeTasks: true,
-      agents: [{ name: "pi", available: true, promptHarness: "pi", bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+    if (route === "/health") return { taskMcpVersion:1, bridgeTasks:true, sessionBackend: "tmux",
+      agents: [{ name: "pi", available: true, bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]} }] };
     if (route === "/sessions" && body) {
       launches.push(body as Record<string, unknown>);
       return session = { id: "pty-b", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey };
@@ -158,23 +163,92 @@ test("a bridge-v1 worker gets its prompt as a forwarded delivery, never in the l
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("without bridgeTasks on the worker, the legacy adapter is kept", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "t4c-"));
+test("a delivery the worker refuses (409) fails instead of being retried", async () => {
+  const { SessionError } = await import("../src/sessions.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t4r-"));
   const store = new TaskStore(path.join(dir, "tasks.sqlite"), undefined, { ...defaultPolicy, cooldownMs: 0 });
-  const launches: Record<string, unknown>[] = [];
+  let session: { id: string; idempotencyKey: string; status: string } | undefined;
+  let posts = 0;
   const call = async (target: { url: string }, route: string, body?: unknown) => {
     if (target.url === "http://alpha") throw Error("offline");
-    if (route === "/health") return { taskMcpVersion: 1, piDeliveryVersion: 1, sessionBackend: "tmux",
-      agents: [{ name: "pi", available: true, promptHarness: "pi", bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
-    if (body) { launches.push(body as Record<string, unknown>); return { id: "pty-c", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey }; }
-    return [];
+    if (route === "/health") return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux",
+      agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+    if (route === "/sessions" && body) return session = { id: "pty-r", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey };
+    if (route.endsWith("/deliveries")) { posts++; throw new SessionError("Host returned HTTP 409", 409); }
+    return session ? [session] : [];
   };
   try {
-    const task = store.accept("app", { version: 1, instructions: "legacy" });
-    await store.dispatcher(config, call).launch(task.id);
-    assert.equal((launches[0]!.taskMcp as { delivery: string }).delivery, "pi-v1");
-    assert.ok(typeof launches[0]!.initialPrompt === "string");
+    const task = store.accept("app", { version: 1, instructions: "refused" });
+    const worker = store.dispatcher(config, call);
+    await worker.launch(task.id);
+    await worker.tick();
+    await worker.tick();
+    assert.equal(posts, 1);
+    const row = new DatabaseSync(path.join(dir, "tasks.sqlite")).prepare("SELECT state,reason FROM deliveries").get();
+    assert.equal(row?.state, "failed");
+    assert.match(String(row?.reason), /409/);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a failed turn the worker reports reads as stalled until the next turn starts", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t4s-"));
+  const store = new TaskStore(path.join(dir, "tasks.sqlite"), undefined, { ...defaultPolicy, cooldownMs: 0 });
+  let session: { id: string; idempotencyKey: string; status: string; stall?: unknown } | undefined;
+  const call = async (target: { url: string }, route: string, body?: unknown) => {
+    if (target.url === "http://alpha") throw Error("offline");
+    if (route === "/health") return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux",
+      agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+    if (route === "/sessions" && body) return session = { id: "pty-s", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey };
+    if (route.endsWith("/deliveries")) return { state: "delivered", reason: null };
+    return session ? [session] : [];
+  };
+  try {
+    const task = store.accept("app", { version: 1, instructions: "stall" });
+    const worker = store.dispatcher(config, call);
+    await worker.launch(task.id);
+    session!.stall = { stopReason: "rate_limited", message: "429 from provider", at: 5 };
+    await worker.tick(); await worker.tick();
+    const stalled = store.lookup("app", task.id)!;
+    assert.equal(stalled.status, "stalled");
+    assert.equal(stalled.events.filter((e: { kind: unknown }) => /Harness stalled \(rate_limited\): 429/.test(String(e.kind))).length, 1);
+    delete session!.stall;
+    await worker.tick();
+    assert.equal(store.lookup("app", task.id)!.status, "running");
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a Pi task with a tool list is held: its adapter cannot remove native tools yet", async () => {
+  const { parseLaunchRequest } = await import("../src/tasks/launch-request.js");
+  const store = new TaskStore(":memory:");
+  try {
+    const task = store.accept("app", parseLaunchRequest({ harness: "pi", prompt: "x", tools: ["get_task"], idempotencyKey: "pi-tools" })!);
+    await store.dispatcher(config, async (target, route, body) => {
+      if (target.url === "http://alpha") throw Error("offline");
+      assert.equal(body, undefined, "no create");
+      return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+    }).launch(task.id);
+    assert.equal(store.lookup("app", task.id)?.attempts.length, 0);
+  } finally { store.close(); }
+});
+
+test("a worker without bridgeTasks, or whose adapter cannot deliver, gets no task", async () => {
+  for (const health of [
+    { taskMcpVersion: 1, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] },
+    { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "mcp"] } }] },
+    { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: false, capabilities: ["launch", "deliver", "mcp"] } }] },
+  ]) {
+    const store = new TaskStore(":memory:");
+    try {
+      const task = store.accept("app", { version: 1, instructions: "held" });
+      await store.dispatcher(config, async (target, route, body) => {
+        if (target.url === "http://alpha") throw Error("offline");
+        assert.equal(body, undefined, "no create");
+        assert.equal(route, "/health");
+        return health;
+      }).launch(task.id);
+      assert.equal(store.lookup("app", task.id)?.attempts.length, 0);
+    } finally { store.close(); }
+  }
 });
 
 test("execution view v2: open, complete with evidence, error with cause, unknown while reconciling", async () => {
@@ -185,7 +259,7 @@ test("execution view v2: open, complete with evidence, error with cause, unknown
   let refuse = false, lose = false;
   const call = async (target: { url: string }, route: string, body?: unknown) => {
     if (target.url === "http://alpha") throw Error("offline");
-    if (route === "/health") return { taskMcpVersion: 1, sessionBackend: "tmux", agents: [{ name: "pi", available: true, promptHarness: "pi" }] };
+    if (route === "/health") return { taskMcpVersion:1, bridgeTasks:true, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge:{adapter:"pi",installed:true,capabilities:["launch","deliver","mcp"]} }] };
     if (route === "/sessions" && body) {
       if (refuse) throw new SessionError("cwd does not exist", 400);
       session = { id: "pty-7", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey };

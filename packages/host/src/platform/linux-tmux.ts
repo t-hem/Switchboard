@@ -1,6 +1,3 @@
-import { adapterFile, vibePython } from "../tasks/adapters.js";
-import { configureMcp } from "../tasks/harness-mcp.js";
-import { promptHarness } from "../tasks/prompt.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -46,13 +43,6 @@ const errorText = (err: unknown): string => err instanceof Error ? err.message :
 // SWITCHBOARD_MCP_AUTHORIZATION is the ready header value Bridge launches reference as a SecretRef.
 const LOAD_MCP_TOKEN = 'if [ -f "$0.mcp/token" ]; then SWITCHBOARD_MCP_TOKEN=$(/bin/cat -- "$0.mcp/token") || exit 1; SWITCHBOARD_MCP_AUTHORIZATION="Bearer $SWITCHBOARD_MCP_TOKEN"; export SWITCHBOARD_MCP_TOKEN SWITCHBOARD_MCP_AUTHORIZATION; fi';
 const MCP_START = [LOAD_MCP_TOKEN, 'exec "$@"'].join("\n");
-const PROMPT_START = [
-  'file="$0.prompt"',
-  'prompt=$(/bin/cat -- "$file" && printf .) || exit 1',
-  '/bin/rm -- "$file" || exit 1',
-  LOAD_MCP_TOKEN,
-  'exec "$@" -- "${prompt%.}"',
-].join("\n");
 
 /** Linux only. The independently supervised tmux server owns PTYs; we own attachments. */
 export class LinuxTmuxBackend implements SessionBackend {
@@ -163,7 +153,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     } catch (err) { console.log(`[tmux] recovery pending: ${errorText(err)}`); }
   }
 
-  create({ session, executable, args, env, initialPrompt, taskMcp, mcpToken }: SpawnRequest): SessionHandle {
+  create({ session, executable, args, env, mcpToken }: SpawnRequest): SessionHandle {
     this.#owner();
     session.backend = "tmux";
     const target = `sw-${this.#config.ownerId}-${session.id}`;
@@ -173,30 +163,14 @@ export class LinuxTmuxBackend implements SessionBackend {
     try {
       // Start the final pane once, held at a file gate until its scope identity is
       // durable. No temporary holder/replacement is needed.
-      // Keep task content outside the tmux protocol message. The gated child
-      // reads the local file once, then execs the harness with one literal argv.
+      // Keep the task token outside the tmux protocol message: the gated child reads the
+      // local file once (LOAD_MCP_TOKEN), then execs the harness with one literal argv.
       const gate = path.join(this.#gateDir, session.id);
-      const promptFile = gate + ".prompt";
-      const startScript = initialPrompt !== undefined ? PROMPT_START : taskMcp || mcpToken !== undefined ? MCP_START : undefined;
-      if (mcpToken !== undefined && !taskMcp) {
+      const startScript = mcpToken !== undefined ? MCP_START : undefined;
+      if (mcpToken !== undefined) {
         fs.mkdirSync(gate + ".mcp", { mode: 0o700 });
         fs.writeFileSync(path.join(gate + ".mcp", "token"), mcpToken, { flag: "wx", mode: 0o600 });
       }
-      if (taskMcp) {
-        const harness=promptHarness(executable,args);
-        if(!harness)throw Error("Unsupported MCP harness");
-        ({args,env}=configureMcp(gate+".mcp",harness,taskMcp,args,env));
-        if (taskMcp.delivery === "vibe-v1") {
-          const python = vibePython(executable);
-          if (!python || harness !== "vibe") throw Error("Vibe delivery launcher unavailable");
-          executable = python;
-          args = ["-I", adapterFile("vibe_delivery.py"), ...args];
-        } else if (taskMcp.delivery === "codex-v1" && harness === "codex") {
-          args = [adapterFile("codex-delivery.mjs"), executable, ...args];
-          executable = process.execPath;
-        }
-      }
-      if (initialPrompt !== undefined) fs.writeFileSync(promptFile, initialPrompt, {flag:"wx",mode:0o600});
       this.#tmux("new-session", "-d", "-s", target, "-x", String(session.cols), "-y", String(session.rows),
         "-c", session.cwd,
         "/usr/bin/systemd-run", "--user", "--scope", "--quiet", `--unit=${entry.scope}`,
