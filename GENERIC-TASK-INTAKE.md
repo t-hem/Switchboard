@@ -74,7 +74,7 @@ The shared MCP tool `report_result` accepts `findings` and optional `artifacts`.
 
 `status` is `pending` (not launched yet), `open` (the PTY exists; a failed model turn or silence does not close it), `complete` (closure observed: `reason` is `exited` or `requested_close`, with `exitCode` when known), `error` (a definitive launch failure, with `error.code` `spawn_refused` or `not_launched`) or `unknown` (a lost worker reply or unreachable host, until reconciled; never reported as a closure). `awaiting_result` and `stalled` remain in the v1 `status` during the transition. New consumers should read `execution` for the terminal and their own finish tool for the outcome.
 
-An application can supply its own HTTP MCP servers and permitted tool names. Switchboard filters tool discovery and invocation on those servers. Native file and shell permissions belong to the harness. History redacts submitted MCP headers. The intake host keeps the upstream credentials in its private task database and gives the worker an attempt-scoped credential.
+An application can supply its own HTTP MCP servers and permitted tool names. Switchboard filters tool discovery and invocation on those servers. Native file and shell permissions belong to the harness, except on Pi, where a tool list leaves only the listed MCP tools. History redacts submitted MCP headers. The intake host keeps the upstream credentials in its private task database and gives the worker an attempt-scoped credential.
 
 ## Host configuration
 
