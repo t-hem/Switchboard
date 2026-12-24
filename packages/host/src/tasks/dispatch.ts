@@ -7,7 +7,7 @@ import type { TaskRequest } from "./intake.js";
 import { initialPrompt, promptHarness } from "./prompt.js";
 import { optionsFor, type Destination, type LaunchOption, type TaskLaunch } from "./routing.js";
 
-type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string};
+type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string; exitCode?: unknown};
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -105,6 +105,7 @@ export class TaskDispatcher {
       if (!attempt || (attempt.session_id && attempt.session_id !== session.id)) throw Error("Session identity changed");
       if (!attempt.session_id) this.db.prepare("UPDATE task_attempts SET session_id=? WHERE id=?").run(session.id, key);
       const status = session.recovery ? "reconciling" : session.status === "running" ? "running" : "awaiting_result";
+      if (status === "awaiting_result") this.closed(task, key, typeof session.exitCode === "number" ? session.exitCode : null);
       if (status === "awaiting_result") this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
       if (!this.db.prepare("UPDATE tasks SET status=? WHERE id=? AND status IN ('launching','running','reconciling') AND status<>?").run(status, task, status).changes) return;
       this.event(task, status === "awaiting_result" ? "Session exited; awaiting explicit result" : "Session " + status);
@@ -127,6 +128,13 @@ export class TaskDispatcher {
       this.db.prepare("UPDATE deliveries SET state=?,reason=?,session=? WHERE id=? AND state IN ('queued','uncertain')")
         .run(String(receipt.state), typeof receipt.reason === "string" ? receipt.reason : null, session, String(row.id));
     }
+  }
+
+  /** Records observed closure once; a stop request makes it a requested close. */
+  private closed(task: string, attempt: string, exitCode: number | null) {
+    const requested = this.db.prepare("SELECT 1 FROM task_stops WHERE task=?").get(task);
+    this.db.prepare("UPDATE task_attempts SET ended_at=?,exit_code=?,exit_reason=? WHERE id=? AND ended_at IS NULL")
+      .run(Date.now(), exitCode, requested ? "requested_close" : "exited", attempt);
   }
 
   private uncertain(task: string) {
@@ -158,6 +166,7 @@ export class TaskDispatcher {
         }
         if (!match && stop && (stop.acknowledged || attempt.session_id)) {
           this.db.prepare("UPDATE task_stops SET acknowledged=1 WHERE task=?").run(task);
+          if (attempt.session_id) this.closed(task, key, null);
           this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
           continue;
         }
@@ -222,6 +231,7 @@ export class TaskDispatcher {
         if (error instanceof SessionError) {
           this.transaction(() => {
             this.db.prepare("UPDATE tasks SET status='failed' WHERE id=?").run(task);
+            this.db.prepare("UPDATE task_attempts SET error=? WHERE id=?").run(JSON.stringify({ code: "spawn_refused", status: error.status, host: option.host, message: error.message }), key);
             this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
             this.db.prepare("UPDATE intake_history SET http_status=? WHERE id=(SELECT min(id) FROM intake_history WHERE task=?)").run(error.status,task);
             this.event(task, "Launch rejected by " + option.host + ": " + error.message);

@@ -176,3 +176,54 @@ test("without bridgeTasks on the worker, the legacy adapter is kept", async () =
     assert.ok(typeof launches[0]!.initialPrompt === "string");
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("execution view v2: open, complete with evidence, error with cause, unknown while reconciling", async () => {
+  const { SessionError } = await import("../src/sessions.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t7-"));
+  const store = new TaskStore(path.join(dir, "tasks.sqlite"), undefined, { ...defaultPolicy, cooldownMs: 0 });
+  let session: { id: string; idempotencyKey: string; status: string; exitCode?: number | null } | undefined;
+  let refuse = false, lose = false;
+  const call = async (target: { url: string }, route: string, body?: unknown) => {
+    if (target.url === "http://alpha") throw Error("offline");
+    if (route === "/health") return { taskMcpVersion: 1, sessionBackend: "tmux", agents: [{ name: "pi", available: true, promptHarness: "pi" }] };
+    if (route === "/sessions" && body) {
+      if (refuse) throw new SessionError("cwd does not exist", 400);
+      session = { id: "pty-7", status: "running", idempotencyKey: (body as { idempotencyKey: string }).idempotencyKey };
+      if (lose) throw Error("reply lost");
+      return session;
+    }
+    if (route.startsWith("/managed-exits/")) return session;
+    return session && session.status === "running" ? [session] : [];
+  };
+  try {
+    const worker = store.dispatcher(config, call);
+    const task = store.accept("app", { version: 1, instructions: "v2" });
+    assert.equal(store.lookup("app", task.id)!.execution.status, "pending");
+    await worker.launch(task.id);
+    assert.deepEqual([store.lookup("app", task.id)!.execution.status, store.lookup("app", task.id)!.execution.sessionId], ["open", "pty-7"]);
+    session!.status = "exited"; session!.exitCode = 3;
+    await worker.tick();
+    const done = store.lookup("app", task.id)!;
+    assert.equal(done.status, "awaiting_result", "v1 is unchanged");
+    assert.equal(done.execution.status, "complete");
+    assert.equal(done.execution.reason, "exited");
+    assert.equal(done.execution.exitCode, 3);
+    assert.ok(done.execution.endedAt);
+
+    refuse = true;
+    const refused = store.accept("app", { version: 1, instructions: "refused" });
+    await worker.launch(refused.id);
+    const err = store.lookup("app", refused.id)!.execution;
+    assert.equal(err.status, "error");
+    assert.equal((err.error as { code: string }).code, "spawn_refused");
+
+    const denied = store.accept("app", { version: 1, instructions: "denied", execution: { host: "other" } });
+    await worker.launch(denied.id);
+    assert.equal((store.lookup("app", denied.id)!.execution.error as { code: string }).code, "not_launched");
+
+    refuse = false; lose = true; session = undefined;
+    const lost = store.accept("app", { version: 1, instructions: "lost" });
+    await worker.launch(lost.id);
+    assert.equal(store.lookup("app", lost.id)!.execution.status, "unknown", "a lost reply is never a closure");
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});

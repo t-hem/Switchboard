@@ -55,6 +55,10 @@ export class TaskStore {
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
     if (!this.db.prepare("PRAGMA table_info(task_attempts)").all().some(column => column.name === "plan"))
       this.db.exec("ALTER TABLE task_attempts ADD COLUMN plan TEXT");
+    // Execution evidence for the v2 view: confirmed closure, or a definitive launch failure.
+    const attemptColumns = new Set(this.db.prepare("PRAGMA table_info(task_attempts)").all().map(c => String(c.name)));
+    for (const [name, type] of [["ended_at","INTEGER"],["exit_code","INTEGER"],["exit_reason","TEXT"],["error","TEXT"]] as const)
+      if (!attemptColumns.has(name)) this.db.exec(`ALTER TABLE task_attempts ADD COLUMN ${name} ${type}`);
     this.mcp = new ResultMcp(this.db, async (source,request,link)=>{
       const accepted = this.accept(source,request,true,link);
       if (accepted.created) {
@@ -154,7 +158,8 @@ export class TaskStore {
   }
 
   receipt(source:string,key:string){
-    return this.db.prepare(`SELECT id,${reportedStatus("tasks")} AS status FROM tasks WHERE source=? AND coalesce(retry_key,json_extract(request,'$.deduplication_key'))=? ORDER BY rowid DESC LIMIT 1`).get(source,key);
+    const row = this.db.prepare(`SELECT id,status AS raw,${reportedStatus("tasks")} AS status FROM tasks WHERE source=? AND coalesce(retry_key,json_extract(request,'$.deduplication_key'))=? ORDER BY rowid DESC LIMIT 1`).get(source,key);
+    return row && { id: row.id, status: row.status, execution: this.execution(String(row.id), String(row.raw)) };
   }
 
   /** The harness error that left a running task's latest attempt idle, if any. */
@@ -177,7 +182,28 @@ export class TaskStore {
       deliveries: this.db.prepare("SELECT id,attempt,session,mode,state,reason FROM deliveries WHERE task=? AND caller=? ORDER BY rowid").all(id,source),
       events: this.db.prepare("SELECT at,kind FROM task_events WHERE task_id=? ORDER BY rowid").all(id),
       attempts: this.db.prepare("SELECT id,host,session_id FROM task_attempts WHERE task_id=? ORDER BY rowid").all(id),
+      execution: this.execution(id, String(row.status)),
     };
+  }
+
+  /**
+   * Execution view v2: what happened to the terminal, independent of the business result.
+   * open: the PTY exists. complete: its closure was observed (exit, signal or requested close).
+   * error: a definitive launch failure. unknown: unconfirmed until reconciled. pending: not launched.
+   */
+  execution(id: string, status: string) {
+    const a = this.db.prepare("SELECT session_id,ended_at,exit_code,exit_reason,error FROM task_attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1").get(id);
+    const view = (state: "pending"|"open"|"complete"|"error"|"unknown", extra: Record<string, unknown> = {}) => ({
+      version: 2, id, sessionId: a?.session_id ?? null, status: state, reason: null, exitCode: null, signal: null, endedAt: null, error: null, ...extra });
+    if (a?.error) return view("error", { error: JSON.parse(String(a.error)) });
+    if (a?.ended_at) return view("complete", { reason: a.exit_reason ?? "exited", exitCode: a.exit_code ?? null, endedAt: new Date(Number(a.ended_at)).toISOString() });
+    if (status === "reconciling") return view("unknown");
+    if (a?.session_id) return view("open");
+    if (status === "failed") {
+      const last = this.db.prepare("SELECT kind FROM task_events WHERE task_id=? ORDER BY rowid DESC LIMIT 1").get(id);
+      return view("error", { error: { code: "not_launched", message: String(last?.kind ?? "No launch was possible") } });
+    }
+    return view(a ? "unknown" : "pending");
   }
 
   stop(source:string, task:string) {
