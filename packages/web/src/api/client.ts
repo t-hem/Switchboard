@@ -102,6 +102,9 @@ export const api = {
   keepList: (entry: HostEntry): Promise<KeepEntry[]> => request(entry, "/bridge/persistence"),
   keepActive: (entry: HostEntry, conversationId: string, body: { harness: string; agent: string; cwd: string; label?: string }): Promise<KeepEntry> =>
     request(entry, `/bridge/persistence/${encodeURIComponent(conversationId)}`, { method: "PUT", body: JSON.stringify(body) }),
+  /** Ends every pinned session on the host and resumes it in a new one. Waits for the exits. */
+  restartKept: (entry: HostEntry): Promise<{ conversationId: string; label?: string; result: "restarting" | "retrying" | "failed"; detail?: string }[]> =>
+    request(entry, "/bridge/persistence/restart", { method: "POST" }, 60000),
   stopKeepingActive: (entry: HostEntry, conversationId: string): Promise<void> =>
     request(entry, `/bridge/persistence/${encodeURIComponent(conversationId)}`, { method: "DELETE" }),
 

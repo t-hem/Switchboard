@@ -129,3 +129,51 @@ test("routes: GET with the subscriber token, PUT/DELETE with the host token only
   assert.equal((await req("DELETE", "/bridge/persistence/" + conv, admin)).statusCode, 204);
   assert.equal((await req("DELETE", "/bridge/persistence/" + conv, admin)).statusCode, 404);
 });
+
+test("restart ends each kept session, awaits it, and resumes it at once; an unconfirmed end is left alone", async () => {
+  const f = fakeSessions();
+  const keep = new KeepActive(path.join(dir, "r.json"), f.api, () => true);
+  const other = "33333333-aaaa-bbbb-cccc-000000000003";
+  const idle = "44444444-aaaa-bbbb-cccc-000000000004";
+  for (const [id, sid] of [[conv, "a"], [other, "b"]] as const)
+    f.list.push({ id: sid, agent: "claude", cwd: dir, status: "running", conversation: { harness: "claude", profile: "", id } } as unknown as Session);
+  keep.put(parseKeep(conv, entry)); keep.put(parseKeep(other, entry)); keep.put(parseKeep(idle, entry));
+  await keep.reconcile(1000); await settle();
+  assert.equal(f.launches.length, 1, "only the idle entry was restored");
+  f.list.find((s) => s.id === "s1")!.status = "exited";
+  const ended: string[] = [];
+  const results = await keep.restart(async (id) => {
+    if (id === "b") throw new Error("still running after SIGKILL");
+    ended.push(id);
+    f.list.find((s) => s.id === id)!.status = "exited";
+  });
+  await settle();
+  const by = Object.fromEntries(results.map((r) => [r.conversationId, r]));
+  assert.equal(by[conv]!.result, "restarting");
+  assert.equal(by[other]!.result, "failed");
+  assert.match(String(by[other]!.detail), /SIGKILL/);
+  assert.equal(by[idle]!.result, "retrying");
+  assert.deepEqual(ended, ["a"]);
+  // Both the restarted and the retried entry are resumed by the kick, without the usual delay.
+  const resumed = f.launches.slice(1).map((l) => l.resume!.conversationId).sort();
+  assert.deepEqual(resumed, [conv, idle].sort());
+  assert.equal(keep.get(other)!.state, "running", "the session that would not end keeps its entry");
+});
+
+test("restart route takes the host token only", async (t) => {
+  const { default: Fastify } = await import("fastify");
+  const { default: websocket } = await import("@fastify/websocket");
+  const { registerBridgeProxy } = await import("../src/bridge/proxy.ts");
+  const f = fakeSessions();
+  const keep = new KeepActive(path.join(dir, "rr.json"), f.api, () => true);
+  const app = Fastify();
+  await app.register(websocket);
+  const admin = "a".repeat(32), sub = "s".repeat(32);
+  registerBridgeProxy(app, { tokens: () => [admin, sub], adminToken: () => admin, keep, sessions: { ...f.api, kill: async () => {} }, env: () => process.env });
+  t.after(() => app.close());
+  const post = (token: string) => app.inject({ method: "POST", url: "/bridge/persistence/restart", headers: { authorization: "Bearer " + token } });
+  assert.equal((await post(sub)).statusCode, 401);
+  const ok = await post(admin);
+  assert.equal(ok.statusCode, 200);
+  assert.deepEqual(ok.json(), []);
+});

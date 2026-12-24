@@ -39,6 +39,8 @@ const backoff = (failures: number) => Math.min(600_000, 15_000 * 2 ** Math.max(0
 
 export class KeepInputError extends Error {}
 
+export type RestartResult = { conversationId: string; label?: string; sessionId?: string; result: "restarting" | "retrying" | "failed"; detail?: string };
+
 export function parseKeep(conversationId: string, body: unknown): Pick<KeepEntry, "conversationId" | "harness" | "agent" | "cwd" | "label"> {
   const b = body as Record<string, unknown> | null;
   if (!CONVERSATION_ID.test(conversationId)) throw new KeepInputError("Malformed conversationId");
@@ -101,6 +103,41 @@ export class KeepActive {
     const had = this.#entries.delete(conversationId);
     if (had) this.#save();
     return had;
+  }
+
+  /**
+   * Restart every kept conversation: end its running session (awaiting the exit) and resume it
+   * at once in a new one, which picks up new adapter code or configuration. An entry with no
+   * running session is retried now, as a PUT would. An end that cannot be confirmed leaves the
+   * entry as it was and is reported as failed.
+   */
+  async restart(end: (sessionId: string) => Promise<void>): Promise<RestartResult[]> {
+    const running = this.#sessions.list().filter((s) => s.status === "running");
+    const results = await Promise.all([...this.#entries.values()].map(async (e): Promise<RestartResult> => {
+      const id = e.conversationId;
+      const base = { conversationId: id, ...(e.label && { label: e.label }) };
+      if (this.#inflight.has(id)) return { ...base, result: "failed", detail: "A restore is already in progress" };
+      const live = running.find((s) => s.conversation?.harness === e.harness && s.conversation.id === id);
+      if (!live) {
+        this.#set(e, { state: "waiting", detail: "Restarting", failures: 0, nextAttempt: 0, launchedAt: undefined });
+        return { ...base, result: "retrying" };
+      }
+      // In flight while it ends, so a reconcile pass does not schedule its own restore meanwhile.
+      this.#inflight.add(id);
+      try {
+        await end(live.id);
+      } catch (err) {
+        return { ...base, sessionId: live.id, result: "failed", detail: err instanceof Error ? err.message : String(err) };
+      } finally {
+        this.#inflight.delete(id);
+      }
+      if (this.#entries.get(id) === e)
+        this.#set(e, { state: "waiting", detail: "Restarting", sessionId: undefined, failures: 0, nextAttempt: 0, launchedAt: undefined });
+      return { ...base, sessionId: live.id, result: "restarting" };
+    }));
+    this.#save();
+    void this.kick();
+    return results;
   }
 
   start(intervalMs = 5000, delayMs = 20_000): void {

@@ -28,7 +28,7 @@ export interface ProxyDeps {
   keep?: import("../persistence.js").KeepActive;
   /** Tokens accepted here: host.json bridge.subscriberToken and the host token. */
   tokens: () => string[];
-  sessions: { list(): Session[] };
+  sessions: { list(): Session[]; kill?(id: string): Promise<void> };
   env: () => NodeJS.ProcessEnv;
 }
 
@@ -70,6 +70,12 @@ export function registerBridgeProxy(app: FastifyInstance, deps: ProxyDeps): void
     app.put<{ Params: { conversationId: string } }>("/bridge/persistence/:conversationId", { onRequest: admin }, async (req, reply) => {
       try { return keep.put(parseKeep(req.params.conversationId, req.body)); }
       catch (e) { if (e instanceof KeepInputError) return reply.code(400).send({ error: e.message }); throw e; }
+    });
+    // Host token only: it ends sessions.
+    app.post("/bridge/persistence/restart", { onRequest: admin }, async (_req, reply) => {
+      const kill = deps.sessions.kill?.bind(deps.sessions);
+      if (!kill) return reply.code(501).send({ error: "this host cannot end sessions" });
+      return keep.restart(kill);
     });
     app.delete<{ Params: { conversationId: string } }>("/bridge/persistence/:conversationId", { onRequest: admin }, async (req, reply) =>
       keep.delete(req.params.conversationId) ? reply.code(204).send() : reply.code(404).send({ error: "not kept active" }));

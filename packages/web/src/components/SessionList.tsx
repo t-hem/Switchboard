@@ -94,7 +94,7 @@ export function SessionList({
       {groups.map(({title,host,rows}) => {
         return (
           <section key={host?.entry.id??title??""}>
-            {host?<HostHeader state={host} now={now} onNewSession={() => onNewSession(host.entry.id)} />:
+            {host?<HostHeader state={host} now={now} onNewSession={() => onNewSession(host.entry.id)} onChanged={onChanged} />:
               <h2 className="border-y border-neutral-800 px-4 py-2 text-xs font-semibold">{title??"Unassigned sessions"}</h2>}
             {host?.status === "ok" && rows.length === 0 && (
               <p className="px-4 py-3 text-sm text-neutral-600">No sessions.</p>
@@ -259,11 +259,33 @@ function HostHeader({
   state,
   now,
   onNewSession,
+  onChanged,
 }: {
   state: HostState;
   now: number;
   onNewSession: () => void;
+  onChanged: () => void;
 }) {
+  const kept = state.keep?.length ?? 0;
+  // Two clicks, like ✕: the first arms, the second ends every pinned session on the host.
+  const [phase, setPhase] = useState<"idle" | "armed" | "busy">("idle");
+  const [outcome, setOutcome] = useState<string | null>(null);
+  const restart = async () => {
+    setPhase("busy");
+    setOutcome(null);
+    try {
+      const results = await api.restartKept(state.entry);
+      const failed = results.filter((r) => r.result === "failed");
+      setOutcome(failed.length
+        ? `${failed.length} not restarted: ${failed.map((r) => `${r.label ?? r.conversationId.slice(0, 8)} (${r.detail ?? "failed"})`).join("; ")}`
+        : null);
+    } catch (err) {
+      setOutcome(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPhase("idle");
+      onChanged();
+    }
+  };
   return (
     <div className="sticky top-0 z-10 flex items-center gap-2 border-y border-neutral-800/70 bg-neutral-950/95 px-4 py-1.5 backdrop-blur">
       <span className="truncate text-xs font-medium uppercase tracking-wide text-neutral-400">
@@ -271,6 +293,18 @@ function HostHeader({
       </span>
       <HostBadge state={state} now={now} />
       <span className="flex-1" />
+      {outcome && <span role="alert" className="truncate text-[11px] text-red-400" title={outcome}>{outcome}</span>}
+      {state.status === "ok" && kept > 0 && (
+        <button
+          onClick={() => (phase === "armed" ? void restart() : phase === "idle" && setPhase("armed"))}
+          onBlur={() => setPhase((p) => (p === "armed" ? "idle" : p))}
+          disabled={phase === "busy"}
+          title={`Restart the ${kept} pinned session${kept === 1 ? "" : "s"} on this host: each is ended and resumed in a new terminal`}
+          className={`rounded px-1.5 text-xs ${phase === "armed" ? "bg-amber-900/60 text-amber-100 hover:bg-amber-900" : "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"} disabled:opacity-50`}
+        >
+          {phase === "busy" ? "restarting…" : phase === "armed" ? `Restart ${kept} pinned?` : "↻ 📌"}
+        </button>
+      )}
       {state.status === "ok" && (
         <button
           onClick={onNewSession}
