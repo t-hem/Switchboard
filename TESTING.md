@@ -16,7 +16,7 @@ mode sequences. The browser regression also checks that a tap in a mouse-aware T
 ## Existing suites
 
 Use `nvm use` (or `nvm install` first) to select the pinned Node 22.23.2.
-`npm test` runs the host suite. `npm run typecheck` checks both workspaces. After `npm run build -w @switchboard/host`, the scripts in `packages/host/acceptance/` drive a real daemon. `task-launch.mjs` and `pi-mcp.mjs` have not worked since the Harness Bridge replaced the old adapters; see the [acceptance README](packages/host/acceptance/README.md#not-working-since-the-bridge).
+`npm test` runs the host suite. `npm run typecheck` checks both workspaces. After `npm run build -w @switchboard/host`, the scripts in `packages/host/acceptance/` drive a real daemon. See the [acceptance README](packages/host/acceptance/README.md).
 
 The automated suites drive real daemons, real PTYs and a real browser, and they run
 on Linux. Beyond them, as of 2026-12-25: three Linux hosts run the daemon under systemd

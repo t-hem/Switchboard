@@ -514,7 +514,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const existing = idempotencyKey ? deps.sessions.findByIdempotencyKey(idempotencyKey) : null;
       if (existing) {
         void reply.code(200);
-        return existing;
+        return publicSession(existing);
       }
       let resume: { conversationId: string } | undefined;
       if (body.resume !== undefined) {
@@ -525,7 +525,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         const live = deps.sessions.liveConversation(agent, resume.conversationId);
         if (live) {
           void reply.code(200);
-          return live;
+          return publicSession(live);
         }
       }
       if (body.initialPrompt !== undefined) throw new SessionError("Send the first prompt as a delivery (POST /sessions/:id/deliveries)", 400);

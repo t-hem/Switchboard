@@ -7,7 +7,7 @@ export async function verifyClients({ api, until, intakePort, targetPort, dir, a
   const sources = Object.keys(clients);
   for (const source of sources) {
     const token = clients[source];
-    const submit = { harness:"pi", model:"fixture/cheap", version: 1, instructions: source === "jobs" ? "Prepare a draft" : "Investigate failures",
+    const submit = { harness:"fixture", model:"fixture/cheap", version: 1, instructions: source === "jobs" ? "Prepare a draft" : "Investigate failures",
       context: source === "jobs" ? { posting: 123 } : { incident: "tts-0042" }, deduplication_key: "same-key" };
     const create = () => api(intakePort, "/tasks", token, submit);
     const submissions = await Promise.allSettled([create(), create()]);
@@ -27,7 +27,7 @@ export async function verifyClients({ api, until, intakePort, targetPort, dir, a
     const bearer = fs.readFileSync(path.join(dir, "worker", "session-start-gates", sid+".mcp", "token"), "utf8");
     const call = (name, args) => api(intakePort,"/task-mcp/switchboard",bearer,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}});
     const approval = (await call("request_approval",{question:"Continue fixture?"})).result.structuredContent;
-    const handoff = {profile:"pi",instructions:"Investigate further",context:{},key:"one"};
+    const handoff = {profile:"fixture",instructions:"Investigate further",context:{},key:"one"};
     assert.ok((await call("request_escalation",handoff)).error);
     await api(intakePort,"/task-approvals/"+approval.id,admin,{decision:"approved"},"PUT");
     const child = (await call("request_escalation",handoff)).error.data.taskId;

@@ -1,0 +1,19 @@
+#!/usr/bin/env node
+// Harness Bridge adapter for fixture-harness, used by task-launch.mjs through host.json
+// bridge.adapterRoots. The launch request goes to the harness in a file, so the rehearsal can
+// check what Switchboard asked for.
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { runControl } from "harness-bridge/adapter";
+
+const { id, revision, capabilities } = JSON.parse(readFileSync(path.join(import.meta.dirname, "manifest.json"), "utf8"));
+await runControl({
+  describe: () => ({ id, revision, capabilities }),
+  probe: () => ({ installed: true, version: "1.0.0", capabilities }),
+  prepareLaunch: (request) => {
+    const file = path.join(request.stateDir, "launch.json");
+    writeFileSync(file, JSON.stringify(request), { mode: 0o600 });
+    return { argv: [request.executable, file, ...(request.extraArgs ?? [])], env: {}, cleanup: {}, capabilities };
+  },
+  cleanup: () => ({}),
+});

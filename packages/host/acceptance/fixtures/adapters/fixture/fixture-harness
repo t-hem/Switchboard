@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+// A terminal program that hosts its own Bridge binding and calls no model. In its working
+// directory it records each launch (launches.jsonl) and each delivery it receives
+// (deliveries.jsonl). Press q to exit with status 23.
+import { appendFileSync, readFileSync } from "node:fs";
+import { BindingRuntime } from "harness-bridge/binding";
+
+const request = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const { session, cwd, model, mcpServers = [] } = request;
+const record = (file, entry) => appendFileSync(file, JSON.stringify({ session: session.id, ...entry }) + "\n");
+
+const runtime = new BindingRuntime({
+  adapterId: "fixture", adapterRevision: 1, capabilities: ["launch", "observe", "deliver", "mcp"],
+  harnessPid: process.pid, session, socketPath: request.binding.socket, cwd,
+  driver: {
+    async dispatch({ deliveryId, content }) {
+      setTimeout(() => {
+        runtime.setConversation("fixture-" + session.id, "start");
+        runtime.turnStarted("delivery", deliveryId);
+        record("deliveries.jsonl", { content });
+        runtime.acknowledge(deliveryId);
+        runtime.turnCompleted();
+      }, 20);
+      return "dispatched";
+    },
+  },
+});
+await runtime.start();
+
+/** The tool names a bound server lists, using the header the way a real harness expands it. */
+async function tools(server) {
+  const headers = Object.fromEntries(Object.entries(server.headers ?? {}).map(([k, v]) => [k, typeof v === "string" ? v : process.env[v.env] ?? ""]));
+  const response = await fetch(server.url, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  return ((await response.json()).result?.tools ?? []).map((t) => t.name);
+}
+const listed = {};
+for (const server of mcpServers) listed[server.name] = await tools(server).catch((e) => String(e));
+record("launches.jsonl", { argv: process.argv.slice(2), request, tools: listed });
+
+async function end(code) { await runtime.end("exit", code); process.exit(code); }
+process.stdout.write("\x1b[?1049h\x1b[2J\x1b[HREADY café 雪\r\n");
+process.stdin.setRawMode(true);
+process.stdin.on("data", (chunk) => { if (chunk.includes("q")) void end(23); });
+for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => void end(1));
+setInterval(() => process.stdout.write("tick\r\n"), 300);
+runtime.setReady(true);
+runtime.setIdle();

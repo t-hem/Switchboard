@@ -19,7 +19,8 @@ export class SessionDeliveryError extends Error {
   constructor(message: string, readonly statusCode: number) { super(message); }
 }
 
-const MAX_CONTENT = 32768;
+/** As long as the largest task request (tasks/intake.ts): a task's prompt arrives as a delivery. */
+const MAX_CONTENT = 65536;
 
 /** The body of POST /sessions/:id/deliveries, validated. */
 export function parseDelivery(body: unknown): { content: string; idempotencyKey: string; mode: SessionReceipt["mode"]; interrupt?: boolean } {
@@ -53,7 +54,7 @@ export function registerSessionDelivery(api: FastifyInstance, sessions: BridgeDe
     throw err;
   };
   type Id = { id: string };
-  api.post<{ Params: Id }>("/sessions/:id/deliveries", { bodyLimit: 65536 }, async (req, reply) => {
+  api.post<{ Params: Id }>("/sessions/:id/deliveries", { bodyLimit: 8 * MAX_CONTENT }, async (req, reply) => {
     try {
       const bridged = sessions.bridgeDeliver(req.params.id, parseDelivery(req.body));
       if (!bridged) throw new SessionDeliveryError("Session has no supported chat delivery adapter", 409);

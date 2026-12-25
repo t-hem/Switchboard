@@ -1,0 +1,10 @@
+{
+  "id": "fixture",
+  "name": "Task launch fixture",
+  "revision": 1,
+  "entry": "./adapter",
+  "executables": ["fixture-harness"],
+  "platforms": ["linux"],
+  "capabilities": ["launch", "observe", "deliver", "mcp"],
+  "checks": [{ "id": "noop", "entry": "./checks/noop", "gates": [] }]
+}

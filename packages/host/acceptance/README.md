@@ -9,6 +9,7 @@ Run the host unit and integration suite with `npm test`. The scripts below also 
 | `real-agent.mjs` | Real Claude Code session, asserting on the *rendered screen* via a headless xterm | `claude` installed |
 | `idempotency.mjs` | Generic `idempotencyKey` on `POST /sessions`: duplicate reuses (200, one process), durable/absent keys spawn, invalid key rejected; starts its own daemon | nothing extra |
 | `restart.mjs` | Linux persistent sessions across SIGTERM/SIGKILL, crashes, owner/socket loss, offline CLI, and (with `--browser`) real Chromium attach/resize/takeover | tmux 3.2a+ and the owner service setup |
+| `task-launch.mjs` | Application task launches through Harness Bridge on two daemons; see [below](#task-launches) | tmux 3.2a+ and a systemd user bus |
 | `direct-regression.mjs` | The direct backend: shutdown ends its sessions and leaves no orphans | built host |
 
 ## Running them
@@ -49,17 +50,23 @@ TEST_REPO=$PWD node packages/host/acceptance/real-agent.mjs
 
 Set `OUT_DIR` to keep the rendered screen dumps somewhere you can read them.
 
-## Not working since the Bridge
+## Task launches
 
-Two scripts still target the pre-Bridge adapters and fail. They need porting before they prove anything:
+`task-launch.mjs` (with `task-clients.mjs`) starts an intake daemon, a worker daemon and a private
+tmux owner, all disposable. Tasks launch through Harness Bridge on `fixtures/adapters/fixture`, a
+small terminal program with a real binding and no model. It covers the prompt as first delivery,
+MCP servers and their token, deduplication, approvals, results, automatic close, and a `SIGKILL` of
+both daemons. It needs a built host, tmux 3.2a+ and a systemd user bus.
 
-- `task-launch.mjs` (with `task-clients.mjs`): application launch, deduplication, results and a
-  two-daemon restart. Its disposable worker does not enable `bridge.tasks`, so the first launch is
-  refused with "No worker offers Bridge task launches for this profile".
-- `pi-mcp.mjs`: managed MCP tools on an installed Pi. It imports `harness-mcp.js`, which was removed.
+```bash
+node packages/host/acceptance/task-launch.mjs
+PI_BIN=$(command -v pi) node packages/host/acceptance/task-launch.mjs
+```
 
-Until then the task path is covered by the host suite (`npm test`), and each harness's launch and
-delivery by the adapter checks in the Harness Bridge repository.
+`PI_BIN` adds the installed Pi against a local model: the prompt starts its first turn, it offers
+the bound MCP tools, and a follow-up queued while it is busy survives both daemons being killed.
+`PUPPETEER_MODULE` adds the task pages in a browser. The launch and delivery of every harness is
+covered by the adapter checks in the Harness Bridge repository.
 
 ## Why assertions are made on the rendered screen
 
