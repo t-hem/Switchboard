@@ -21,7 +21,7 @@ export type Session = {
   rows: number;
   createdAt: number;
   lastOutputAt: number;
-  /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
+  /** Set when an operator session's binding takes follow-ups (POST /sessions/:id/deliveries). */
   delivery?: "bridge-v1";
   /** The saved conversation this PTY was launched to resume. */
   resume?: { conversationId: string };

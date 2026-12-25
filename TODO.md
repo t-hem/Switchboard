@@ -17,7 +17,7 @@
 
 ## Terminal session list
 
-- Show the current model in a session row where the harness exposes it reliably. A session can change models after launch.
+- Show the current model in a session row where the harness exposes it reliably. A session can change models after launch. The row already shows `model` when an `agents.json` display pattern matches. A Bridge binding can report it too (the Claude Code adapter does, following `/model`), but `bridge/owner.ts` does not read it yet.
 
 ## Low priority — hand-edited `agents.json` is not picked up
 

@@ -79,17 +79,20 @@ Ruled out:
   have it; with a non-answering client attached through `script`; or with the
   window resized from 80×24 to 160×45 0.3, 1 or 2 s into startup.
 - **`vibe --resume`.** Plain tmux stays clean when resuming, too.
-- **The adapter alone.** `vibe_delivery.py --observe-only` in plain tmux, with no
-  `SWITCHBOARD_*` environment, stayed clean.
+- **The old adapter alone.** Switchboard's own Vibe adapter of the time, run observe-only in
+  plain tmux with no `SWITCHBOARD_*` environment, stayed clean.
 
-Working theory: the remaining difference is the daemon's Vibe launch itself:
+**Not rechecked since 2026-12-23**, when Harness Bridge replaced that adapter, so the launch
+described below no longer exists. First see whether the text still appears. If it does not,
+delete this entry.
+
+Working theory at the time: the remaining difference was the daemon's Vibe launch itself:
 `vibe_delivery.py --session` with the PTY's delivery environment
 (`SWITCHBOARD_SESSION_ID`, `SWITCHBOARD_DELIVERY_*`, `SWITCHBOARD_TITLE_FILE`,
-`VIBE_INVOCATION_BIN`) under the systemd scope. Something there delays or
-splits Vibe's startup so it stops waiting for the XTVERSION reply before tmux
-answers, and the late reply is then parsed as keystrokes.
+`VIBE_INVOCATION_BIN`) under the systemd scope. Something there delayed or
+split Vibe's startup so it stopped waiting for the XTVERSION reply before tmux
+answered, and the late reply was then parsed as keystrokes.
 
 Confirm by: copying the argv and environment of a daemon-launched Vibe (from
-`/proc/<pid>/cmdline` and `environ`, with a throwaway daemon's delivery token)
-into a plain tmux pane, then removing the `SWITCHBOARD_*` variables one at a
-time and checking the prompt line with `tmux capture-pane` after 10 s.
+`/proc/<pid>/cmdline` and `environ`) into a plain tmux pane, then removing what the
+Bridge launch adds one piece at a time and checking the prompt line with `tmux capture-pane` after 10 s.

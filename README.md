@@ -56,12 +56,15 @@ curl http://localhost:7777/health
   "platform": "linux",
   "version": "0.1.0",
   "agents": [{ "name": "claude", "available": true }],
-  "sessionCount": 0
+  "sessionCount": 0,
+  "sessionBackend": "direct"
 }
 ```
 
 `/health` is the only unauthenticated route — the client uses it to tell
-"offline" apart from "reachable but the token is wrong".
+"offline" apart from "reachable but the token is wrong". A host with the Bridge or task intake enabled
+reports more: its adapters, each agent's adapter probe (`agents[].bridge`) and whether it takes task launches
+(`bridgeTasks`).
 
 ## HTTP API
 
@@ -73,6 +76,7 @@ The table below describes host administration calls using the host bearer token.
 | `GET` | `/sessions` | Every session on this host. |
 | `POST` | `/sessions` | `{ agent, cwd, cols?, rows?, extraArgs?, label?, idempotencyKey?, resume? }` → spawns a PTY, returns the session. Validates that the agent exists *and is installed here*, and that `cwd` is an existing directory. With an `idempotencyKey`, a repeat returns the existing session (`200`, no second spawn) — including a durable session recovered after a restart. `resume: { conversationId }` reopens that saved harness conversation with the harness's own command (`claude --resume`, `codex resume`, `vibe --resume`, `pi --session`), with no initial prompt, under the agent's own account; `extraArgs` may then hold only startup options. If a running PTY of the same agent already shows that conversation, it is returned (`200`) instead of a second launch. The session's `resume` records what was asked for and `conversation` reports what the harness actually opened. |
 | `GET` | `/sessions/:id` | One session, or 404. |
+| `POST` | `/sessions/:id/deliveries` | Queue a follow-up prompt through the session's Bridge binding. Poll `GET /sessions/:id/deliveries/:deliveryId`. See [follow-up delivery](FOLLOW-UP-DELIVERY.md). |
 | `PUT` | `/sessions/:id/title` | Set an operator title with `{"title":"Build review"}`. Send `{"title":null}` to clear it. Requires the host administration bearer. |
 | `DELETE` | `/sessions/:id` | SIGTERM, then SIGKILL after 3s. Answers 204 immediately; escalation continues in the background. |
 | `POST` | `/control/claim` | `{ clientId, clientLabel }` → takes the single-client lock, evicting the previous holder's streams. |
@@ -82,15 +86,19 @@ The table below describes host administration calls using the host bearer token.
 | `GET` | `/orphans` | Processes that outlived a previous daemon run (see below). |
 | `POST` | `/orphans/kill` | `{ ids?, force? }` → kills orphans after re-verifying each one's identity. |
 
+The `/bridge/*` routes are described under [Configuration](#hostjson--machine-local-never-synced), and the task and gate routes in the [task API](GENERIC-TASK-INTAKE.md). The client's own `/operator/*` routes are internal.
+
 Both session reads include `titles` with three nullable strings. `user` is the operator override, `external` the explicit launch label, and `harness` the detected terminal or harness title. The client uses that priority, falling back to `label` if all three are null. Older records infer an external label by comparing the stored label to the generated default. Once the host observes the harness conversation, the response also includes `conversation: { harness, profile, id }`. Its `id` identifies the native conversation. Use the top-level session `id` in Switchboard API paths.
 
 ### WebSocket
 
-`GET /sessions/:id/stream?token=<token>` — the token travels in the query string
-because browsers cannot set headers on a `WebSocket`.
+`GET /sessions/:id/stream?token=<token>&clientId=<id>&clientLabel=<label>` — these travel in
+the query string because browsers cannot set headers on a `WebSocket`. `clientId` is checked
+against the [single-client lock](#one-client-at-a-time).
 
 - **Server → client:** binary frames are raw PTY bytes, forwarded verbatim. Text
-  frames are JSON control messages (`{ type: "exit", exitCode }`).
+  frames are JSON control messages: `{ type: "exit", exitCode }`,
+  `{ type: "evicted", reason }` and `{ type: "error", message }`.
 - **Client → server:** JSON text frames only — `{ type: "input", data }` and
   `{ type: "resize", cols, rows }`.
 
@@ -98,6 +106,10 @@ On connect the scrollback buffer is replayed as one binary frame before live
 streaming begins, so reattaching from another device reconstructs the full screen.
 There is no framing protocol on top of the PTY bytes: binary means terminal data,
 text means control.
+
+The web client adds `display=snapshot`. On the tmux backend it then receives rendered screen
+snapshots as JSON text frames instead of raw bytes; see the
+[display contract](LINUX-SESSIONS.md#display-contract).
 
 ## Agent config sync
 
@@ -149,7 +161,7 @@ daemon briefly unusable, and it weakens nothing — a later claim still evicts.
 ## Orphaned sessions
 
 PTY children generally *survive* a daemon crash, so an unclean exit would otherwise
-leave agent processes that are tedious to find by hand. The daemon keeps a ledger at
+leave agent processes that are tedious to find by hand. On the direct backend the daemon keeps a ledger at
 `~/.switchboard/sessions.json` — `{ id, pid, agent, cwd, startedAt, processStartTime }`
 per live session, added on spawn and removed when the process actually exits.
 
@@ -201,21 +213,26 @@ availability can never disagree with what actually launches. They live here, not
 `agents.json`, because they are machine-specific — see the note on `nvm` below.
 
 `bridge` (optional) turns on [Harness Bridge](https://github.com/t-hem/harness-bridge) on this
-machine while the integration lands: `{"bridge": {"enabled": true}}`. The adapters come from the
-`harness-bridge` package that Switchboard installs. `adapterRoots` adds absolute directories of
-further adapters. With it on, `/health` lists the adapters and, per agent, the adapter that claims
-its executable together with that adapter's probe. Operator sessions (not task launches or initial prompts)
-of an agent whose adapter offers `launch` start through the adapter's launch plan. Switchboard
-connects to the session's binding as its owner and takes conversation, title and attention from
-it in place of the title-observer and attention files. The binding's socket and state live in
-`$XDG_RUNTIME_DIR/switchboard-bridge-<uid>/` and `~/.switchboard/bridge/<session>/`. After a
-restart, the daemon reconnects to the bindings of sessions tmux kept running. `"tasks": true` also makes this
-host take task launches through the Bridge (delivery `bridge-v1`); without it the worker refuses
-them with `400`, whoever sends them. The controller sends the
-initial prompt and every follow-up as binding deliveries, through the worker's
-`POST /sessions/:id/deliveries`. MCP servers get the task token from the tmux start gate as
-`SWITCHBOARD_MCP_AUTHORIZATION`, so it never appears in argv. Launches that restrict `tools`
-stay on the legacy adapters for now.
+machine: `{"bridge": {"enabled": true, "tasks": true}}`. The adapters come from the
+`harness-bridge` package that Switchboard installs.
+
+- **`enabled`** starts sessions through the adapter that claims the agent's executable, when its
+  probe offers `launch`. Switchboard connects to the session's binding as its owner and takes
+  conversation, title, attention and follow-up delivery from it. `/health` lists the adapters and,
+  per agent, what its adapter's probe reported. An agent no adapter can launch runs as a plain
+  terminal.
+- **`tasks`** also takes task launches (delivery `bridge-v1`). Without it the worker refuses them
+  with `400`, whoever sends them. The controller sends the task's prompt and every follow-up as
+  binding deliveries, through the worker's `POST /sessions/:id/deliveries`. MCP servers get the
+  task token from the tmux start gate as `SWITCHBOARD_MCP_AUTHORIZATION`, so it never appears in
+  argv. A Pi task's `tools` list becomes the adapter's tool policy.
+- **`adapterRoots`** adds absolute directories of further adapters.
+- **`subscriberToken`** is a narrower credential for the `/bridge/sessions` routes below.
+
+A binding's socket and state live in `$XDG_RUNTIME_DIR/switchboard-bridge-<uid>/` and
+`~/.switchboard/bridge/<session>/`. After a restart, the daemon reconnects to the bindings of
+sessions tmux kept running. The Bridge has no service or log of its own: Switchboard's side of it
+logs to the daemon's journal.
 
 Remote consumers such as Relay reach session bindings through this daemon, never the socket:
 
@@ -248,8 +265,7 @@ session that moves to a new conversation (`/clear`, compaction) is followed. Fai
 off from 15 seconds to 10 minutes and stop after five attempts. In the web client, the 📌 on a running session
 toggles keep active for its conversation; kept conversations that are not running are listed under
 their host with their state and reason, and a `failed` one can be retried there. **↻ 📌** in a host's
-header (beside **+**) restarts all of that host's pinned sessions; it asks once before acting. The integration steps are tracked in the
-Bridge repo's `PROGRESS.md`.
+header (beside **+**) restarts all of that host's pinned sessions; it asks once before acting.
 
 ### `agents.json` — fleet-wide, synced between hosts by the client
 
@@ -268,6 +284,9 @@ Bridge repo's `PROGRESS.md`.
 - `platform` overrides are merged over the base entry at load time, keyed on
   `process.platform`.
 - `install` is display-only. The daemon never executes it.
+- `adapter` names the Harness Bridge adapter for a launcher that wraps a harness under another name.
+- `display` holds optional `model` and `title` patterns, matched against the rendered scrollback to
+  decorate the session row.
 - `updatedAt` (epoch ms) is the sole conflict-resolution input for sync.
 - Availability is probed per machine by resolving `cmd` against `PATH` (a `which` /
   `where` lookup done in-process, honouring `PATHEXT` on Windows). It is never synced.
@@ -303,7 +322,7 @@ outside this repo, in each harness's home, so it is easy to forget. This is the 
 | Pi | `~/.pi/agent/APPEND_SYSTEM.md` | A trusted project's `.pi/APPEND_SYSTEM.md` takes precedence. `/reload` in a running session. |
 | Vibe | `~/.vibe/AGENTS.md` | Vibe's user-level instructions, read on every start. Deliberately not a custom `--agent` profile: that would need a flag in the synced `agents.json`. |
 
-Installed as of 2026-12-21 on tom-ai-machine and tom-llm-machine (all four harnesses)
+Installed as of 2026-12-25 on tom-ai-machine and tom-llm-machine (all four harnesses)
 and tom-laptop-linux (Claude Code and Codex — Pi and Vibe are not installed there).
 Relay itself must be wired into each harness for the block to be useful: the Claude
 Code plugin, Codex `config.toml`, Pi `~/.pi/agent/extensions/relay`, and Vibe
@@ -440,11 +459,13 @@ a host that is offline, with no reason given.
 ```bash
 npm test          # host unit and integration tests
 npm run typecheck
+npm run test:all  # both
 ```
 
 `npm test` covers the places with real logic to pin: the scrollback ring buffer, the
-claim state machine, the ledger's PID-reuse guard, the per-platform process ops, and
-the kill escalation. The last two matter disproportionately, because the Windows code
+claim state machine, the ledger's PID-reuse guard, Harness Bridge sessions and deliveries,
+keep-active, task intake and dispatch, the per-platform process ops, and the kill
+escalation. The last two matter disproportionately, because the Windows code
 paths cannot be executed by a Linux machine — they run against plain objects and a fake
 `ProcessOps`, so both platforms are exercised from either OS.
 
@@ -494,7 +515,7 @@ scripts/agent-coordination.sh   installs the fleet coordination block into each 
 
 ## Linux session recovery
 
-An opt-in tmux backend can retain Linux agents across HTTP daemon restarts. It requires
+An opt-in tmux backend, which all three Linux hosts in this fleet use, retains agents across HTTP daemon restarts. It requires
 an independently supervised tmux owner and per-session systemd user scopes. See
 [LINUX-SESSIONS.md](LINUX-SESSIONS.md) for configuration, display guarantees and offline
 recovery.

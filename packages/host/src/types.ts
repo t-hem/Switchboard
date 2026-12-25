@@ -12,8 +12,10 @@ export type Session = {
   customTitle?: string;
   /** The saved conversation this PTY was launched to resume; `conversation` reports what it opened. */
   resume?: { conversationId: string };
-  /** The harness conversation last reported in this PTY; keys the durable user-title map. */
-  /** harness: the legacy harness name, or for other Bridge adapters the adapter id. */
+  /**
+   * The harness conversation the binding last reported for this PTY; keys the durable
+   * user-title map. harness: the Bridge adapter id, except Claude Code, which is "claude".
+   */
   conversation?: { harness: string; profile: string; id: string };
   /** Present on session list and detail responses from hosts with title-source support. */
   titles?: { user: string | null; harness: string | null; external: string | null };
@@ -24,7 +26,7 @@ export type Session = {
   rows: number;
   createdAt: number;
   lastOutputAt: number;
-  /** Follow-up delivery adapter of an operator-launched PTY (POST /sessions/:id/deliveries). */
+  /** Set when an operator session's binding takes follow-ups (POST /sessions/:id/deliveries). */
   delivery?: "bridge-v1";
   /** A managed session's last failed turn, until the next turn starts. Derived, never stored. */
   stall?: { stopReason: string; message: string | null; at: number };
@@ -37,13 +39,14 @@ export type Session = {
   bridge?: { adapter: string; socket: string; stateDir: string; generation: number };
   /**
    * An approval or question the harness is holding open for the operator, as its adapter
-   * reported it. Attached per response from the PTY's attention file; never persisted.
+   * reported it. Attached per response from the session's binding; never persisted.
    */
   attention?: { kind: "approval" | "question"; since: number };
   /**
    * Read out of the rendered scrollback with the agent's own `display` patterns and
    * attached per response — never persisted, never acted on. Absent when nothing
-   * matched, which is the normal case for an agent with no patterns configured.
+   * matched, which is the normal case for an agent with no patterns configured. A title
+   * reported by the session's Bridge binding takes precedence.
    */
   model?: string;
   title?: string;
@@ -73,7 +76,7 @@ export type AgentDef = {
   adapter?: string;
   platform?: Record<string, AgentPlatformOverride>;
   /**
-   * Cosmetic patterns matched against rendered scrollback (spec §2). Capture group 1
+   * Cosmetic patterns matched against rendered scrollback. Capture group 1
    * wins if present, else the whole match. Keeping these here is what lets a new agent
    * remain a config line; they are about the agent, not the machine, so they sync.
    */
@@ -109,8 +112,9 @@ export type HostConfig = {
   sessionBackend?: "direct" | "tmux";
   tmux?: { socketPath: string; ownerId: string };
   /**
-   * Harness Bridge, opt-in per machine while the integration lands. `adapterRoots` adds
+   * Harness Bridge, opt-in per machine. `tasks` also takes task launches. `adapterRoots` adds
    * absolute directories of adapters beyond the ones shipped in the harness-bridge package.
+   * `subscriberToken` is a narrower credential for the /bridge/sessions routes.
    */
   bridge?: { enabled?: boolean; tasks?: boolean; adapterRoots?: string[]; subscriberToken?: string };
 };

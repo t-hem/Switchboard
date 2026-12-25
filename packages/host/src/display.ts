@@ -2,8 +2,8 @@
  * Cosmetic facts read out of a session's rendered scrollback — the model it is using,
  * the title or summary it has given itself.
  *
- * Spec §2 allows exactly this and fences it precisely: the patterns live in
- * `agents.json` so a new agent stays a config line, and the result is decoration.
+ * The boundary is deliberate: the patterns live in `agents.json` so a new agent stays a
+ * config line, and the result is decoration.
  * Everything here is therefore best-effort by construction — a miss returns nothing, a
  * malformed pattern is ignored, and no caller may branch on the outcome. Nothing in the
  * spawn, stream or kill path calls into this module, and it must stay that way: the
@@ -43,8 +43,8 @@ const OSC_TITLE = /\]([012]);([^]*)(?:|\\)/g;
  *
  * This is deliberately not pattern-driven: a terminal title is a property of terminals,
  * not of any particular agent, so reading it needs no `agents.json` entry and a new
- * agent that sets one is decorated for free. That is the §2 rule satisfied rather than
- * bent — nothing here knows what agent is running.
+ * agent that sets one is decorated for free. The boundary above
+ * holds — nothing here knows what agent is running.
  */
 export function oscTitle(text: string): string | undefined {
   let last: string | undefined;

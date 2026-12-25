@@ -1,4 +1,4 @@
-// Phase 3 acceptance: three daemons, one browser, and one of them powered off.
+// Acceptance: three daemons, one browser, and one of them powered off.
 import puppeteer from "puppeteer";
 import fs from "node:fs";
 import path from "node:path";

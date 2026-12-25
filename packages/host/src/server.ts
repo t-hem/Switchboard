@@ -60,9 +60,9 @@ export type ServerDeps = {
   claims: ClaimRegistry;
   exits?:import("./tasks/managed-exits.js").ManagedExits;
   version: string;
-  /** Present when host.json enables the Bridge. */
-  /** Keep-active catalog (Harness Bridge S6); present with the Bridge. */
+  /** Keep-active catalog; present with the Bridge. */
   keep?: import("./persistence.js").KeepActive;
+  /** Present when host.json enables the Bridge. */
   bridge?: import("./bridge/adapters.js").BridgeAdapters;
 };
 
@@ -105,7 +105,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
 
   // The token is the gate and the tailnet is the network boundary, so the browser
-  // origin is not a meaningful restriction here. See spec §4.5.
+  // origin is not a meaningful restriction here.
   await app.register(cors, {
     origin: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
@@ -255,7 +255,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       let dirty = false;
       let previousSnapshot = "";
       let previousHistory: string | undefined;
-      // The clipboard the frame sequence number this socket last forwarded.
+      // The sequence number of the last clipboard copy this socket forwarded.
       // The latest copy rides on every frame; the text is stripped from the
       // wire once a socket has seen its sequence, so one big copy is not
       // re-sent with every keystroke frame that follows it.
@@ -407,7 +407,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     },
   );
 
-  // --- follow-up delivery to operator-launched PTYs (own auth; see session-delivery.ts)
+  // --- follow-up delivery to Bridge sessions (own auth; see session-delivery.ts)
   await app.register(async (api) => registerSessionDelivery(api, deps.sessions, deps.hostConfig.token));
   if (deps.bridge) {
     const bridgeCfg = deps.hostConfig.bridge;
@@ -630,7 +630,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
       // Written verbatim, including updatedAt: a synced map must be byte-identical
       // across the fleet, so the daemon must not restamp it. The client stamps a
-      // fresh updatedAt when a human edits the map (spec §5.5); a payload arriving
+      // fresh updatedAt when a human edits the map; a payload arriving
       // without one is treated as such an edit and stamped here.
       deps.registry.replace(parsed.value);
       console.log(`[config] agents.json updated (${Object.keys(parsed.value.agents).length} agents), reloaded in place`);

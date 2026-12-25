@@ -1,4 +1,4 @@
-// Phase 3.5 acceptance: agent config sync across three hosts, end to end.
+// Acceptance: agent config sync across three hosts, end to end.
 import puppeteer from "puppeteer";
 import fs from "node:fs";
 import path from "node:path";

@@ -185,7 +185,7 @@ export function App() {
               title="Settings"
               className="rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
               onClick={() => {
-                // Spec §5.5: re-read the agents map whenever settings is opened.
+                // Re-read the agents map whenever settings is opened.
                 refreshConfigs();
                 setSettingsOpen(true);
               }}

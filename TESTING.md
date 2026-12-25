@@ -16,13 +16,13 @@ mode sequences. The browser regression also checks that a tap in a mouse-aware T
 ## Existing suites
 
 Use `nvm use` (or `nvm install` first) to select the pinned Node 22.23.2.
-`npm test` runs the host suite. `npm run typecheck` checks both workspaces. After `npm run build -w @switchboard/host`, run `node packages/host/acceptance/task-launch.mjs` on Linux with systemd user services and tmux. It starts a disposable controller and worker and covers duplicate submissions, gates, restart recovery, approval and result reporting.
+`npm test` runs the host suite. `npm run typecheck` checks both workspaces. After `npm run build -w @switchboard/host`, the scripts in `packages/host/acceptance/` drive a real daemon. `task-launch.mjs` and `pi-mcp.mjs` have not worked since the Harness Bridge replaced the old adapters; see the [acceptance README](packages/host/acceptance/README.md#not-working-since-the-bridge).
 
 The automated suites drive real daemons, real PTYs and a real browser, and they run
-on Linux. Beyond them, as of 2026-09-15: the Linux daemon runs under systemd and
-serves the fleet, the phone and desktop clients have both been used by hand and the
-faults that found are fixed, and the Windows daemon has had two real runs. What has
-*not* happened is a full multi-machine fleet under load, and the Windows box is out
+on Linux. Beyond them, as of 2026-12-25: three Linux hosts run the daemon under systemd
+with the tmux backend and the Harness Bridge, the phone and desktop clients are in
+daily use, and the Windows daemon has had two real runs. What has *not* happened is a
+mixed Windows and Linux fleet: the last note on the Windows box (2026-09-15) has it out
 of action with unrelated hardware faults.
 
 This file is the handoff: what is proven, what is not, and exactly how to check the
@@ -45,8 +45,9 @@ Re-runnable at any time; see [Re-running the suites](#re-running-the-suites).
 | `/config/agents` contract, drift → diff → sync, install hints, availability flip | `packages/web/acceptance/agent-sync.mjs` |
 | Takeover, 403 for a non-claimant, lockout banner, take-back | `packages/web/acceptance/claim.mjs` |
 | PWA assets, service worker, phone layout, quick-key byte sequences, Ctrl-C, jump-to-latest, the drag scrollbar | `packages/web/acceptance/mobile.mjs` |
-| Conversation identity, title fallback and restoration across PTYs | `packages/host/test/conversation-titles.test.ts` via `npm test` |
-| Application task launch and worker restart | `packages/host/acceptance/task-launch.mjs` |
+| Which title a conversation shows across PTYs | `packages/host/test/conversation-title.test.ts` via `npm test` |
+| Bridge sessions, deliveries, keep-active, task intake and dispatch | `npm test` |
+| Linux sessions across daemon restarts and crashes | `packages/host/acceptance/restart.mjs` |
 
 ---
 
@@ -129,12 +130,12 @@ known traps attached. Hand it to a session running on that machine.
 
 ## 2. The real fleet
 
-The three-host behaviour was proven with three daemons on one Linux box. What that
-*cannot* cover:
+The three-host behaviour was first proven with three daemons on one Linux box, and three
+real Linux hosts now run as a fleet. These items have not been recorded as checked.
 
-**Blocked as of 2026-09-15:** every item here needs a second real machine, and
-`desktop-icu1edp` is throwing DPC watchdog errors. That box has to be healthy again
-before any of this, and before the remaining two Windows items in §1.
+**Blocked as of 2026-09-15:** the Windows parts need `desktop-icu1edp`, which was throwing
+DPC watchdog errors. That box has to be healthy again before those, and before the
+remaining two Windows items in §1.
 
 - [ ] **A mixed-platform fleet.** Windows + Windows + Linux in one merged list.
 - [ ] **A genuinely powered-off machine.** This is a different code path from the
@@ -155,8 +156,8 @@ before any of this, and before the remaining two Windows items in §1.
 ## 3. `tailscale serve`
 
 **Running on `tom-ai-machine` (Linux) since the first phone run, 2026-09-15.** The
-phone reaches the client and the daemon over it, so the setup in the README is
-confirmed on one machine. What is still open is the other machines' daemons.
+phone reaches the client and the daemon over it. The daemons on `tom-llm-machine` and
+`tom-laptop-linux` are served the same way (checked 2026-12-25).
 
 - [x] **Each daemon is served over HTTPS**, not just the client:
       `tailscale serve --bg --https=8443 7777`. Verified on the Linux box;
@@ -171,9 +172,8 @@ confirmed on one machine. What is still open is the other machines' daemons.
       suspect if a host shows offline for no reason.
 - [x] `tailscale serve status` shows what is exposed; `tailscale serve reset` undoes it.
       Nothing is on `funnel` — both entries read `(tailnet only)`.
-- [ ] **The same, on the other machines' daemons.** Only the Linux daemon is served;
-      a second host in the fleet needs its own `--https=8443` proxy before the phone
-      can reach it.
+- [x] **The same, on the other machines' daemons.** Each has its own `--https=8443`
+      proxy to its daemon.
 
 Note that the client is served from `packages/web/dist`, so `npm run build -w
 @switchboard/web` publishes to the live URL immediately. There is no separate deploy
@@ -403,10 +403,10 @@ visible. The client-side "how long a transient lingers" point above still stands
 
 ## Re-running the suites
 
-Node 22 is required and is not the default here:
+Node 22 is required (`.nvmrc` pins the version):
 
 ```bash
-nvm use 22
+nvm use
 npm test          # unit tests
 npm run typecheck
 ```
@@ -421,13 +421,16 @@ will otherwise waste time:
   `pkill -f "tsx src/index.ts"` also matches the shell running it, so it kills itself:
 
   ```bash
-  pid=$(ss -lptnH "sport = :7788" | grep -oP 'pid=\K[0-9]+' | head -1); [ -n "$pid" ] && kill "$pid"
+  pid=$(ss -lptnH "sport = :17788" | grep -oP 'pid=\K[0-9]+' | head -1); [ -n "$pid" ] && kill "$pid"
   ```
+
+- **Do not use port 7788 for a test daemon.** Relay listens there on tom-ai-machine, so the
+  command above would stop Relay. The examples use 17788.
 
 Use a throwaway `SWITCHBOARD_DIR` for anything automated so it never touches
 `~/.switchboard`.
 
-## Linux persistent sessions (2026-09-16, step 1c)
+## Linux persistent sessions
 
 Build with Node 22 first, then from the repository root run:
 
@@ -450,21 +453,18 @@ existing ProcessOps PID reuse tests. `DELETE` keeps its existing asynchronous 20
 contract: acceptance waits for disappearance from the inventory; 204 alone is not
 proof of termination. A failed cleanup remains visible with a recovery error.
 
-The Linux HTTP backend was migrated to tmux in step 1d.
 Browser reconnect/takeover/resize with the persistent backend, a real coding-agent
 self-upgrade, phone use and real Windows hardware checks are not implied by these
 server tests. Windows remains on its original direct path.
 
-This machine also has a `switchboard-web.timer` that rebuilds the served web bundle
+tom-ai-machine, which serves the client, has a `switchboard-web.timer` that rebuilds the served web bundle
 from source every two minutes. Pause it while editing/testing UI changes to avoid
-publishing unfinished source; restore it after the verified UI build/rollout. It was
-paused during step 1c. A temporary `--outDir` permits web build checks without replacing
+publishing unfinished source; restore it after the verified UI build/rollout. A temporary `--outDir` permits web build checks without replacing
 the live served bundle.
 
-Step 1d verification: `node packages/host/acceptance/restart.mjs --browser` passed,
+Rollout verification, 2026-09-16: `node packages/host/acceptance/restart.mjs --browser` passed,
 including delayed owner inventory, SIGKILL during spawn/deletion, offline CLI with a
 real PTY, Chromium restart/resize/takeover and mobile viewport. Build web first for the
 browser option. Physical phone/Windows remain outstanding. The real coding-agent
 self-upgrade made commit `6d38106` and continued with unchanged agent ID/PID after the
-live daemon restarted. The temporary acceptance session was removed afterward.
-The previously paused web rebuild timer was restored during rollout.
+live daemon restarted.

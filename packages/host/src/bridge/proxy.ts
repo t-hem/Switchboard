@@ -1,4 +1,4 @@
-// Remote access to session bindings (Harness Bridge S5). A binding's socket is reachable only by
+// Remote access to session bindings. A binding's socket is reachable only by
 // its own user; remote consumers (Relay) get the same JSONL frames over an authenticated
 // WebSocket here, always in the subscriber role. The binding enforces what a subscriber may do,
 // and a peer-credential `whoami` correctly fails because the peer is this daemon.

@@ -14,7 +14,7 @@
  *  - a slow client link shows up as a growing socket backlog while the daemon
  *    itself stays quiet.
  *
- * Everything here is threshold-gated `console.log` (spec §2: no log files, no
+ * Everything here is threshold-gated `console.log` (no log files, no
  * logging library): silent in a healthy fleet, one line per stall otherwise.
  */
 

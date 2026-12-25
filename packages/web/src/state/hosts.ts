@@ -55,7 +55,7 @@ export function newHostEntry(partial: Omit<HostEntry, "id">): HostEntry {
   return { id: nanoid(), ...partial };
 }
 
-/** Stable per-browser identity, used by the claim protocol in phase 4. */
+/** Stable per-browser identity, used by the claim protocol. */
 export function clientId(): string {
   const existing = read(CLIENT_ID_KEY);
   if (existing) return existing;
@@ -97,7 +97,7 @@ export function setSidebarCollapsed(collapsed: boolean): void {
 
 /**
  * The operator's order for the session list, as row keys (see `rowKey`). Client-local
- * for the same reason as locks: it is how *this* screen is arranged, and the list
+ * on purpose: it is how *this* screen is arranged, and the list
  * spans hosts that know nothing of each other.
  */
 export function sessionOrder(): string[] {

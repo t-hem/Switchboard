@@ -1,4 +1,4 @@
-// Spec §7 Phase 1 acceptance against a real Claude Code session.
+// Acceptance against a real Claude Code session.
 //
 // Assertions are made against the *rendered screen*, reconstructed by feeding the
 // stream to a headless xterm — exactly what the browser client will do. Matching raw

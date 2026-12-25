@@ -55,8 +55,9 @@ cd Switchboard
 npm install
 ```
 
-`npm install` compiling `node-pty` is the first real test. If it fails, the C++
-workload is missing or Node is too old. Fix that before going further.
+`npm install` is the first real test: `node-pty` should install from its prebuilt binary. If
+it fails, check the Node version first, then whether it fell back to compiling (see above).
+Fix that before going further.
 
 ## 3. Start the daemon and check what it found
 
@@ -77,8 +78,8 @@ Expect JSON with `hostLabel`, `platform: "win32"` and an `agents` array:
 
 - `claude` and `codex` should be `available: true` **if** installed here. If they
   aren't, install them — they are what the fleet is being tested with.
-- `pi` and `gemini` showing `available: false` is **expected and correct**. Thomas
-  hasn't set up pi/OpenRouter yet. Don't install them, don't "fix" this.
+- Any other agent showing `available: false` is **expected and correct** if it isn't
+  installed here. Don't install it, don't "fix" this.
 
 If `claude` or `codex` reports unavailable but you know it's installed, it's a PATH
 problem — npm global installs live under the *active* Node version's bin directory.
@@ -155,9 +156,9 @@ dodge it.
 
 ## When it breaks
 
-Four Windows bugs are known, all the same shape: an API correct on POSIX and wrong on
-Windows. Two were found by reading node-pty's source, two by the first real Windows
-run. `node_modules/node-pty/` is readable and worth reading before you theorise.
+The known Windows bugs all have the same shape: an API correct on POSIX and wrong on
+Windows. They were found by reading node-pty's source and by two real Windows runs, and
+are fixed. `node_modules/node-pty/` is readable and worth reading before you theorise.
 
 Platform-divergent process lifecycle lives in `packages/host/src/platform/` —
 `win32.ts`, `posix.ts`, one `ProcessOps` interface, chosen once at load. If a Windows

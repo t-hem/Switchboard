@@ -42,7 +42,7 @@ function isEntry(v: unknown): v is LedgerEntry {
  * A bookkeeping record of which pids this daemon spawned, so a crashed daemon does
  * not leave agent processes that are tedious to hunt down by hand.
  *
- * This is process bookkeeping, not session history (spec §2): it holds no scrollback,
+ * This is process bookkeeping, not session history: it holds no scrollback,
  * no conversation, nothing about the work. Entries are added on spawn and removed the
  * moment a session exits or is killed, so in steady state the file mirrors the live
  * pty set. Only an unclean exit leaves anything behind.

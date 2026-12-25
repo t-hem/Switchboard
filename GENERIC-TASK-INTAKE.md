@@ -33,7 +33,7 @@ Content-Type: application/json
 }
 ```
 
-`tools` limits which tools of the task's MCP servers the agent sees. On Pi it is also the whole tool set: the worker passes it to the Pi adapter as a tool policy (`--tools` with only those MCP tools), so Pi's built-in and extension tools are off, as before the Bridge. A Pi worker whose adapter lacks `toolPolicy` gets no such task. Other harnesses keep their native tools.
+`tools` limits which tools of the task's MCP servers the agent sees. On Pi it is also the whole tool set: the worker passes it to the Pi adapter as a tool policy (`--tools` with only those MCP tools), so Pi's built-in and extension tools are off. A Pi worker whose adapter lacks `toolPolicy` gets no such task. Other harnesses keep their native tools.
 
 Task creation waits for the gate decision and worker acknowledgement. Both `POST /tasks` and the application-authenticated `POST /sessions` return **201 Created** with `{"id":"switchboard-task-id","sessionId":"worker-pty-id"}`. Use the task ID to poll `GET /tasks/{id}` for results. Processing the prompt can continue after the create response.
 

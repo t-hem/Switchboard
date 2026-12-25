@@ -1,5 +1,5 @@
 /**
- * The single-client lock (spec §6).
+ * The single-client lock.
  *
  * The multi-client problem is defined out of existence rather than solved: exactly
  * one browser at a time may hold open session streams against a host. Claiming is

@@ -1,4 +1,4 @@
-// Keep-active conversations (Harness Bridge S6). The catalog records which conversations this
+// Keep-active conversations. The catalog records which conversations this
 // host keeps running; the reconciler restores any that has no running session, follows a kept
 // session to its new conversation after /clear or compaction, and reports per-entry state for
 // Relay's UI. Machine-local and never synced: it names local paths and local sessions.

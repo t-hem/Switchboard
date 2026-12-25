@@ -21,8 +21,8 @@ export type ProcessIdentity = string;
  *
  * The seam is here and nowhere else. Value differences — a path separator, a default
  * workspace root — stay where they are used; extracting those would trade an obvious
- * line for a file and an indirection and gain nothing. Both bugs found on Windows so
- * far were in this category, and both were invisible from Linux.
+ * line for a file and an indirection and gain nothing. Every bug found on Windows so
+ * far had this shape, and all were invisible from Linux.
  *
  * Two properties this exists for:
  *

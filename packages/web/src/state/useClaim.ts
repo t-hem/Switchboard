@@ -4,7 +4,7 @@ import { api } from "../api/client.ts";
 import type { HostEntry } from "../types.ts";
 
 /**
- * Claims every configured host for this browser (spec §6).
+ * Claims every configured host for this browser.
  *
  * Claiming happens on load and on window focus — never on a background reconnect.
  * A phone waking up in a pocket and silently stealing the session from the desktop

@@ -11,9 +11,9 @@ import type { AgentsConfig, HostConfig, ResolvedAgent } from "./types.js";
 /**
  * How stale an availability probe may get before the next read refreshes it.
  *
- * The spec probes on startup and on every agents.json write, but that alone cannot
- * satisfy its own acceptance criterion: installing a missing CLI should flip the
- * agent to available *without a daemon restart*, and installing writes no config.
+ * Probing on startup and on every agents.json write is not enough: installing a missing
+ * CLI should flip the agent to available *without a daemon restart*, and installing
+ * writes no config.
  * A short TTL makes an install visible on its own while bounding the cost to one
  * PATH scan per interval however often availability is read.
  */

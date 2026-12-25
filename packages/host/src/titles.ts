@@ -23,7 +23,7 @@ type StoreFile = { version: 1; titles: Record<string, { title: string; updatedAt
 /**
  * The harness a launcher runs, by name: `codex`, `vibe`, `claude` or `pi`, or a
  * `<harness>-<name>` launcher that picks its own profile and execs the harness. Used to
- * resume a conversation in a PTY no Bridge adapter claims.
+ * resume a conversation in a plain PTY (no Bridge, or no adapter that can launch the agent).
  */
 export function titleHarness(executable: string): Conversation["harness"] | undefined {
   // win32.basename splits on both separators, so a Windows path is read correctly anywhere.

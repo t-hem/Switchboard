@@ -8,7 +8,8 @@ export type SpawnRequest = {
   env: Record<string, string>;
   /**
    * SWITCHBOARD_MCP_TOKEN for a Bridge task launch. Kept out of argv and the tmux protocol: the
-   * tmux backend writes it to the gate's private file and the start script exports it.
+   * tmux backend writes it to the gate's private file and the start script exports it, along with
+   * the ready-made SWITCHBOARD_MCP_AUTHORIZATION header value.
    */
   mcpToken?: string;
 };

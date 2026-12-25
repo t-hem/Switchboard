@@ -1,8 +1,8 @@
-// Phase 5 acceptance: the phone case, driven at phone size.
+// Acceptance: the phone case, driven at phone size.
 import puppeteer from "puppeteer";
 
 const APP = process.env.APP_URL ?? "http://127.0.0.1:4173";
-const HOST_URL = process.env.HOST_URL ?? "http://127.0.0.1:7788";
+const HOST_URL = process.env.HOST_URL ?? "http://127.0.0.1:17788";
 const TOKEN = process.env.HOST_TOKEN;
 const REPO = process.env.TEST_REPO;
 const OUT = process.env.OUT_DIR ?? "/tmp";

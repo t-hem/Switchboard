@@ -1,4 +1,4 @@
-// Phase 1 acceptance harness. Drives the daemon over HTTP + WS exactly as the
+// Session acceptance harness. Drives the daemon over HTTP + WS exactly as the
 // browser client will, using a `bash` agent so output is deterministic.
 import { WebSocket } from "ws";
 import fs from "node:fs";

@@ -38,7 +38,7 @@ Content-Type: application/json
 {"content":"Check the revised count.","idempotencyKey":"revision-2","mode":"immediate"}
 ```
 
-The response is a `202` receipt in the same shape as a task delivery. Poll `GET /sessions/{sessionId}/deliveries/{deliveryId}`. Tools running inside a terminal, such as Relay's, deliver through the binding's subscriber socket. They need no Switchboard token.
+The response is a `202` receipt in the same shape as a task delivery. Poll `GET /sessions/{sessionId}/deliveries/{deliveryId}`. Subscribers such as Relay can instead deliver over the binding itself, through the daemon's `GET /bridge/sessions/:id` WebSocket, with the host token or `bridge.subscriberToken`. See the [README](README.md#hostjson--machine-local-never-synced).
 
 ## Harness support
 

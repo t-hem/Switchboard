@@ -1,6 +1,7 @@
 # Linux persistent sessions
 
-Deployed and verified on this Linux machine, 2026-09-16. Windows stays unchanged.
+Deployed on tom-ai-machine since 2026-09-16, and in use on tom-llm-machine and
+tom-laptop-linux too. Windows keeps the direct backend.
 
 ## Ownership decision
 
@@ -58,13 +59,12 @@ Physical phone and Windows hardware checks remain outstanding. The Linux rollout
 real coding-agent self-restart, Chromium desktop/mobile viewport, crash-window and
 offline recovery checks passed; see the deployment record below.
 
-## Backend/registry foundation (step 1b)
+## Backend and registry
 
 `SessionBackend`/`SessionHandle` isolate create/input/resize/termination and transport
 ownership. The default remains direct; `ProcessOps` still handles Windows behavior.
 `RecoveryRegistry` stores versioned spawn intents/metadata with flushed atomic writes,
-exclusive process-identity ownership and preserved corrupt/unknown files. It is not
-yet wired to production sessions in this stage. A failed write never publishes new
+exclusive process-identity ownership and preserved corrupt/unknown files. A failed write never publishes new
 in-memory state or silently forgets existing records.
 
 Stale lock reclamation uses a per-owner-generation exclusive retirement marker to
@@ -73,7 +73,7 @@ interrupted lock creation/reclamation fails closed: inspect the owner PID/identi
 registry before manually removing the stale lock/retirement marker. No agent is killed
 or forgotten in that case. Retired generation markers contain no terminal data.
 
-## Persistent backend (step 1c)
+## Persistent backend
 
 Linux configuration is opt-in in machine-local `host.json`:
 
@@ -113,8 +113,9 @@ only when the pane's verified parent is the configured server. Signal deaths rem
 
 The one-second reconciliation currently uses bounded synchronous local commands. This
 is intended for a personal host, not a high-session-count service; bus/owner stalls can
-delay HTTP responses. Browser reconnect already resets xterm before replay; old browser
-scrollback is not reconstructed. Real browser/hardware rollout checks belong to 1d.
+delay HTTP responses. The daemon logs one `[lag]` line when that happens (`src/latency.ts`).
+Browser reconnect resets xterm before replay; the snapshot protocol above restores the
+pane's retained history.
 
 ## Offline recovery
 
@@ -148,9 +149,9 @@ gate files or lock directories blindly. If a lock is incomplete, verify its PID/
 identity is no longer live before preserving/renaming it for manual recovery. A failed
 recovery does not justify abandoning a potentially running process.
 
-## This machine: deployed and verified (step 1d, 2026-09-16)
+## Deployment record (tom-ai-machine, 2026-09-16)
 
-The live daemon now uses tmux. Machine-local files are
+The live daemon uses tmux. Machine-local files are
 `~/.config/systemd/user/switchboard-owner.service`, `~/.switchboard/tmux-owner.conf`,
 `~/.switchboard/owner.sock` and the tmux block in `~/.switchboard/host.json`.
 `~/.switchboard/host.pre-tmux.json` is the private configuration backup. These files
@@ -172,4 +173,4 @@ returns, including when the primary registry was absent during host startup.
 The real coding-agent self-upgrade committed `6d38106`, restarted the live host and
 continued with unchanged agent PID/session ID. Chromium reconnect/takeover/resize,
 offline CLI attachment/cleanup, and crashes during spawn/deletion passed. Physical
-phone/Windows checks remain outstanding. `switchboard-web.timer` is active again.
+phone/Windows checks remain outstanding.

@@ -258,7 +258,7 @@ export class SessionManager {
    * A copy because `session` is persisted metadata on the tmux backend, and these
    * fields are derived per response rather than stored. Rescanned only when there has
    * been new output since the last scan, so an idle fleet costs one cache read per poll.
-   * Failure is silence by design (spec §2): a row renders with whatever it already had.
+   * Failure is silence by design: a row renders with whatever it already had.
    */
   #decorate(runtime: SessionRuntime): Session {
     const session = runtime.session;
@@ -338,7 +338,7 @@ export class SessionManager {
   /**
    * Create a session, through a Harness Bridge adapter when this host enables the Bridge, an
    * adapter claims the agent's executable and its probe offers launch (and resume, to resume).
-   * Task launches and initial prompts still take the legacy path.
+   * Otherwise it is a plain PTY from create(). A task launch has no such fallback: it is refused.
    */
   async createSession(opts: CreateOptions): Promise<Session> {
     const route = await this.#bridgeRoute(opts);
@@ -553,8 +553,8 @@ export class SessionManager {
 
     const args = [...resolvedAgent.args, ...(opts.extraArgs ?? []), ...resume];
     const env = { ...(this.registry.env as Record<string, string>) };
-    // A plain PTY: no adapter claims this agent here (or the host has no Bridge). No titles,
-    // conversation or delivery are observed; the terminal is all there is.
+    // A plain PTY: the host has no Bridge, or no adapter here can launch this agent. No
+    // conversation, attention or delivery is observed; the terminal is all there is.
     let child: SessionHandle;
     try {
       child = this.backend.create({ session, executable, args, env });

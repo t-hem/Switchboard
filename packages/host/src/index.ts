@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   sessions.sweepTitleObservers();
   const claims = new ClaimRegistry();
 
-  // Harness Bridge: opt-in per machine (host.json "bridge": {"enabled": true}) while it lands.
+  // Harness Bridge: opt-in per machine (host.json "bridge": {"enabled": true}).
   const bridge = config.bridge?.enabled ? new BridgeAdapters(() => registry.env, config.bridge.adapterRoots ?? []) : undefined;
   if (bridge) console.log(`[bridge] adapters: ${bridge.discovery.adapters.map((a) => a.manifest.id).join(", ") || "none"}`);
   if (bridge) sessions.useBridge(bridge);
@@ -95,7 +95,7 @@ async function main(): Promise<void> {
     process.on(signal, () => shutdown(signal));
   }
 
-  // A pty dying unexpectedly must never take the daemon down (spec §8).
+  // A pty dying unexpectedly must never take the daemon down.
   process.on("uncaughtException", (err) => console.error("[uncaught]", err));
   process.on("unhandledRejection", (err) => console.error("[unhandled]", err));
 }

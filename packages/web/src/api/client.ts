@@ -94,7 +94,7 @@ export const api = {
 
   createSession: (
     entry: HostEntry,
-    // The daemon also accepts label/extraArgs for programmatic callers (spec §9).
+    // The daemon also accepts label/extraArgs for programmatic callers.
     body: { agent: string; cwd: string; cols?: number; rows?: number },
   ): Promise<Session> => request(entry, "/sessions", { method: "POST", body: JSON.stringify(body) }),
 
