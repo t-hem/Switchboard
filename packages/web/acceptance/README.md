@@ -37,12 +37,12 @@ mocks, no stubs. They exercise browser interactions end to end.
   script header.
 
 - `display.mjs`: a disposable tmux server, host and Vite server with the real
-  TerminalView: history, scrolling, wrapping, taps and drags, and echo latency. Starts
+  TerminalView: history, scrolling, wrapping, taps, drags, desktop clicks, keyboard focus and echo latency. Starts
   everything itself; run `npm run accept:display -w @switchboard/web`.
 - `resize-flash.mjs` and `themecheck.mjs`: probes for Pi's resize flash, not pass/fail
   suites (see "Known defects" in [TESTING.md](../../../TESTING.md)).
-- `task-views.mjs`: the task pages. Called from the host's `task-launch.mjs`, which does
-  not currently run (see the [host README](../../host/acceptance/README.md)).
+- `task-views.mjs`: the task pages. Called from the host's `task-launch.mjs` when
+  `PUPPETEER_MODULE` is set (see the [host README](../../host/acceptance/README.md#task-launches)).
 
 Puppeteer is deliberately **not** a declared dependency: it downloads its own
 Chromium (~150 MB), which is a steep price on every `npm install` for a tool that is

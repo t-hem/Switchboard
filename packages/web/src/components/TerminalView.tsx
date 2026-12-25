@@ -1,5 +1,5 @@
 import { sessionTitle } from "../state/sessionTitle.ts";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { useTerminal, type ConnectionState } from "../hooks/useTerminal.ts";
 import { MobileInputBar } from "./MobileInputBar.tsx";
@@ -19,6 +19,7 @@ const CONNECTION_LABEL: Record<ConnectionState, { text: string; className: strin
 export function TerminalView({
   entry,
   session,
+  selectedAt,
   clientId,
   clientLabel,
   onBack,
@@ -29,6 +30,8 @@ export function TerminalView({
 }: {
   entry: HostEntry;
   session: Session;
+  /** Changes each time the operator chooses this session, even if it is already open. */
+  selectedAt: number;
   clientId: string;
   clientLabel: string;
   onBack: () => void;
@@ -40,6 +43,13 @@ export function TerminalView({
   const container = useRef<HTMLDivElement | null>(null);
   const term = useTerminal({ entry, sessionId: session.id, container, clientId, clientLabel, onEvicted });
   const status = CONNECTION_LABEL[term.state];
+
+  // Choosing a session is choosing to type in it. Not on a touch device: focus raises the
+  // on-screen keyboard over the terminal, and MobileInputBar is the way to type there.
+  const { focus } = term;
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: coarse)").matches) focus();
+  }, [selectedAt, focus]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">

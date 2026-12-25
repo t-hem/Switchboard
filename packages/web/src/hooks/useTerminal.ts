@@ -49,6 +49,8 @@ export type TerminalHandle = {
    *  simply `send(line + "\r")`. */
   sendLine: (line: string) => void;
   reconnect: () => void;
+  /** Put the keyboard in the terminal. */
+  focus: () => void;
   /** False while the viewport is scrolled up, so the live view can be offered back. */
   atBottom: boolean;
   scrollToBottom: () => void;
@@ -165,6 +167,8 @@ export function useTerminal({
     snapshotsRef.current?.latest();
     termRef.current?.scrollToBottom();
   }, []);
+
+  const focus = useCallback(() => termRef.current?.focus(), []);
 
   const reconnect = useCallback(() => {
     backoffRef.current = BACKOFF_START_MS;
@@ -446,10 +450,15 @@ export function useTerminal({
      *
      * Mouse-aware TUIs read clicks — cursor placement, buttons, transcript
      * focus — the same way they read the wheel. The click is forwarded only
-     * on release, and only when the press did not become a selection: a drag
-     * is the user selecting text to copy, which must stay a browser selection
-     * (see the wheel handler above for why that matters). xterm owns the
-     * press either way; this only decides what the application hears.
+     * on release, and only when the press was not a selection: a drag or a
+     * double click is the user selecting text to copy, which must stay a
+     * browser selection (see the wheel handler above for why that matters).
+     *
+     * How far the mouse moved decides that, not whether xterm holds a
+     * selection. xterm starts one as soon as a press crosses the middle of a
+     * cell, which a hand does within a pixel or two of an ordinary click. That
+     * click used to be lost, and the one-cell selection it left held back every
+     * repaint until it was cleared (found 2026-12-25).
      *
      * This is the desktop path. On a coarse pointer the touch path above
      * synthesizes the tap's click itself, and these listeners stay quiet for a
@@ -479,10 +488,12 @@ export function useTerminal({
       const press = clickPress;
       clickPress = null;
       if (event.button !== 0 || !press || !snapshots.mouseModes.includes(1006)) return;
-      if (term.hasSelection()) return;
       const rowHeight = viewportElement!.clientHeight / term.rows;
-      // Movement beyond half a row was a drag; the selection owns it.
+      // Movement beyond half a row was a drag; the selection owns it. So does a
+      // double or triple click, and a shift-click that extends a selection.
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > rowHeight / 2) return;
+      if (term.hasSelection() && (event.detail > 1 || event.shiftKey)) return;
+      term.clearSelection();
       const cell = cellAt(event.clientX, event.clientY, rowHeight);
       send(`\x1b[<0;${cell.col};${cell.row}M\x1b[<0;${cell.col};${cell.row}m`);
     };
@@ -744,5 +755,5 @@ export function useTerminal({
     };
   }, [entry, sessionId, container, clientId, clientLabel, reconnectNonce]);
 
-  return { state, exitCode, evictedBy, lockedBy, send, sendLine, reconnect, atBottom, scrollToBottom, viewport };
+  return { state, exitCode, evictedBy, lockedBy, send, sendLine, reconnect, focus, atBottom, scrollToBottom, viewport };
 }

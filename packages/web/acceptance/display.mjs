@@ -18,6 +18,8 @@ const dir = fs.mkdtempSync('/tmp/sw-display-accept-');
 const socket = path.join(dir, 'test.sock');
 const tmux = (...args) => execFileSync('/usr/bin/tmux', ['-S', socket, ...args], {encoding:'utf8'}).trim();
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const failures = [];
+const check = (ok, message) => { if (!ok) failures.push(message); };
 let child, host, vite, browser;
 try {
   tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'display', '-x', '100', '-y', '30',
@@ -59,6 +61,8 @@ try {
   await page.setViewport({width:1280,height:800});
   await page.goto(url);
   await ready();
+  const typing = () => page.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') ?? false);
+  check(await typing(), 'opening a session puts the cursor in its terminal');
   assert.ok((await scroll()).max > 1000, 'tmux history reaches browser');
   assert.equal(await page.$$eval('[data-testid="terminal-scrollbar-thumb"]', els => els.length),1);
   assert.equal(await page.$eval('.xterm-viewport', el => getComputedStyle(el).scrollbarWidth),'none',
@@ -121,6 +125,7 @@ try {
   await page.reload();
   await ready();
   await pause(300);
+  check(!await typing(), 'opening a session on a phone does not raise its keyboard');
   const mobile = await scroll();
   assert.ok(mobile.max > 1000, 'mobile reconnect restores history');
   await page.$eval('.xterm-viewport', el => {el.scrollTop=0;});
@@ -221,6 +226,41 @@ try {
   }, wheelsBeforeTap), 'a tap does not scroll: no wheel notch for the settle');
   console.log('PASS a tap forwards one click and no scroll; a drag scrolls and does not click');
   console.log('PASS touch drag scrolls a mouse-mode TUI, first move cancelled');
+
+  // The same TUI on a desktop. A hand moves the mouse a little during a click, and xterm starts a
+  // selection as soon as it crosses the middle of a cell; that click must still arrive.
+  await page.setViewport({width:1280,height:800});
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('TUI READY'));
+  await page.keyboard.press('ArrowLeft'); // the counters are drawn on input
+  const clicks = () => page.evaluate(() => Number([...(document.querySelector('.xterm-rows')?.textContent ?? '').matchAll(/CLICK (\d+)/g)].at(-1)?.[1] ?? NaN));
+  await pause(400);
+  const selected = () => page.$$eval('.xterm-selection > div', els => els[0]?.getBoundingClientRect().width > 0);
+  for (const [name, dx, dy] of [['still', 0, 0], ['1px', 1, 0], ['3px', 3, 1], ['5px', -5, 2]]) {
+    for (let x = 300; x < 308; x += 2) {
+      const before = await clicks();
+      await page.mouse.move(x, 300); await page.mouse.down(); await page.mouse.move(x+dx, 300+dy); await page.mouse.up();
+      await pause(600); // apart enough not to be a double click
+      check(await clicks() === before + 2, `a ${name} click at x=${x} reaches the application`);
+      check(!await selected(), `a ${name} click at x=${x} leaves no selection, which would freeze the screen`);
+    }
+  }
+  const beforeDragging = await clicks();
+  await page.mouse.move(100, 60); await page.mouse.down(); await page.mouse.move(200, 60, {steps:5}); await page.mouse.up();
+  await pause(300);
+  check(await selected() && await clicks() === beforeDragging, 'a drag selects text and sends no click');
+  // Choosing the session again returns to the terminal, and the choice itself types nothing into it.
+  await page.mouse.click(300, 300); await pause(600);
+  const typed0 = await screen();
+  await page.click('#row');
+  check(await typing(), 'clicking the open session again puts the cursor back in its terminal');
+  await page.focus('#row');
+  await page.keyboard.press('Enter');
+  await pause(300);
+  check(await typing(), 'choosing a session with Enter puts the cursor in its terminal');
+  check(await screen() === typed0, 'choosing a session types nothing into it');
+  assert.deepEqual(failures, []);
+  console.log('PASS desktop clicks survive a shaky hand, drags still select, and choosing a session focuses it');
   assert.deepEqual(errors, []);
   console.log('PASS touch scrolling, draggable scrollbar, no browser exceptions');
 } finally {

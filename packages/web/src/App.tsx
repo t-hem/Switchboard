@@ -223,11 +223,12 @@ export function App() {
         </aside>
 
         <main className={`min-w-0 flex-1 ${selected ? "flex" : "hidden md:flex"} flex-col`}>
-          {selectedEntry && selectedSession ? (
+          {selected && selectedEntry && selectedSession ? (
             <TerminalView
               key={`${selectedSession.id}:${takeBackNonce}`}
               entry={selectedEntry}
               session={selectedSession}
+              selectedAt={selected.at}
               clientId={clientId}
               clientLabel={clientLabel}
               onBack={() => setSelected(null)}
