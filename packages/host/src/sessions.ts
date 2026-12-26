@@ -13,6 +13,7 @@ import { SCAN_BYTES, extractDisplay } from "./display.js";
 import type { DisplayFields } from "./display.js";
 import { RingBuffer } from "./ringbuffer.js";
 import { SessionDeliveryError, type SessionReceipt } from "./session-delivery.js";
+import { SavedSessions, type SavedSession } from "./saved-sessions.js";
 import { ConversationTitles, conversationKey, observerDir, titleHarness } from "./titles.js";
 import type { HostConfig, Session } from "./types.js";
 import type { BridgeAdapters } from "./bridge/adapters.js";
@@ -88,6 +89,8 @@ type SessionRuntime = {
   display: { at: number; title: string | undefined; fields: DisplayFields } | null;
   /** The owner connection to this PTY's Bridge binding, for sessions launched through the Bridge. */
   owner?: BridgeOwner;
+  /** A turn ran before the binding named its conversation. */
+  unsavedTurn?: boolean;
 };
 
 /**
@@ -156,6 +159,7 @@ export class SessionManager {
   #shuttingDown = false;
   readonly #dir = configDir();
   readonly #titles = new ConversationTitles(path.join(this.#dir, "conversation-titles.json"));
+  readonly #saved = new SavedSessions(path.join(this.#dir, "saved-sessions.json"), (c) => this.#titles.get(c));
   #bridge: BridgeAdapters | null = null;
   /** Bridge launches still preparing, by idempotency key, so a repeat waits for the first. */
   readonly #preparing = new Map<string, Promise<Session>>();
@@ -218,7 +222,12 @@ export class SessionManager {
   #applyConversation(runtime: SessionRuntime, next: NonNullable<Session["conversation"]>, source: string): void {
     const { session } = runtime;
     const previous = session.conversation;
-    if (previous && conversationKey(previous) === conversationKey(next)) return;
+    // One opened by a resume or fork already has turns in it.
+    const used = source === "resume" || source === "fork" || session.resume?.conversationId === next.id || runtime.unsavedTurn === true;
+    if (previous && conversationKey(previous) === conversationKey(next)) {
+      if (used && !this.#saved.has(next)) this.#saveSession(runtime);
+      return;
+    }
     try {
       const decided = conversationTitle({ first: !previous, current: session.customTitle, saved: this.#titles.get(next), source });
       if (decided.adopt) this.#titles.set(next, decided.adopt);
@@ -230,6 +239,30 @@ export class SessionManager {
     } catch (err) {
       console.log(`[session ${session.id}] conversation title update failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    if (used) this.#saveSession(runtime);
+  }
+
+  /** Record the conversation this PTY shows as one that can be reopened. Never a task's. */
+  #saveSession(runtime: SessionRuntime): void {
+    const { session } = runtime;
+    if (session.managed) return;
+    if (!session.conversation) { runtime.unsavedTurn = true; return; }
+    runtime.unsavedTurn = false;
+    try {
+      this.#saved.save(session.conversation, {
+        agent: session.agent, cwd: session.cwd, title: runtime.owner?.state.title ?? null,
+        ...(session.hasLaunchLabel && { label: session.label }),
+      });
+    } catch (err) {
+      console.log(`[session ${session.id}] not saved for reopening: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Conversations that can be reopened here: those no running session shows. */
+  savedSessions(): (SavedSession & { name: string | null })[] {
+    const shown = new Set([...this.#sessions.values()].filter((r) => r.session.status === "running" && r.session.conversation)
+      .map((r) => `${r.session.conversation!.harness} ${r.session.conversation!.id}`));
+    return this.#saved.list().filter((s) => !shown.has(`${s.harness} ${s.conversationId}`));
   }
 
   setCustomTitle(id: string, title: string | null): void {
@@ -476,6 +509,7 @@ export class SessionManager {
       socket: session.bridge.socket,
       label: `session ${session.id}`,
       alive: () => session.status === "running",
+      onTurn: () => this.#saveSession(runtime),
       onChange: (state: BridgeState) => {
         if (state.conversationId)
           this.#applyConversation(runtime, { harness: conversationHarness(adapterId), profile: state.profile ?? "", id: state.conversationId }, state.reason ?? "");

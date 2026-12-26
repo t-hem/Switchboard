@@ -499,6 +499,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     api.get<{Params:{attempt:string}}>("/managed-exits/:attempt",async(req,reply)=>deps.exits?.exit(req.params.attempt)??reply.code(404).send({error:"No confirmed exit"}));
     api.get("/sessions", async (): Promise<PublicSession[]> => deps.sessions.list().map(publicSession));
 
+    // Conversations with at least one turn that no running session shows. Reopen one with resume.
+    api.get("/saved-sessions", async () => deps.sessions.savedSessions());
+
     api.post<{ Body: CreateSessionBody }>("/sessions", async (req, reply) => {
       if(req.intakeSession && taskStore) return submission(req,reply,taskStore);
       const body = req.body ?? {};

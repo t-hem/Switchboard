@@ -83,6 +83,33 @@ test("a Bridge launch spawns the adapter's plan and tracks the binding's convers
   await until(() => !fs.existsSync(s.bridge!.stateDir), 5000);
 });
 
+test("a conversation is saved once a turn runs in it, and can be reopened after it closes", async () => {
+  const { sessions } = setup();
+  const saved = (id: string) => sessions.savedSessions().find((s) => s.conversationId === id);
+  const s = await sessions.createSession({ agent: "sample", cwd: dir });
+  await until(() => sessions.get(s.id)?.delivery);
+  sessions.write(s.id, "hello\n");
+  const conv = await until(() => sessions.get(s.id)?.conversation);
+  sessions.setCustomTitle(s.id, "Bandit");
+  await sleep(200);
+  assert.equal(saved(conv.id), undefined, "a running session is not offered");
+  await sessions.kill(s.id);
+  const entry = await until(() => saved(conv.id));
+  assert.deepEqual([entry.agent, entry.cwd, entry.name], ["sample", dir, "Bandit"]);
+
+  const again = await sessions.createSession({ agent: entry.agent, cwd: entry.cwd, resume: { conversationId: entry.conversationId } });
+  await until(() => sessions.get(again.id)?.customTitle === "Bandit");
+  assert.equal(saved(conv.id), undefined);
+  await sessions.kill(again.id);
+
+  const before = sessions.savedSessions().length;
+  const unused = await sessions.createSession({ agent: "sample", cwd: dir });
+  await until(() => sessions.get(unused.id)?.delivery);
+  await sessions.kill(unused.id);
+  await sleep(100);
+  assert.equal(sessions.savedSessions().length, before, "opened and closed: nothing to save");
+});
+
 test("follow-up delivery to a Bridge session goes through its binding", async () => {
   const { sessions } = setup();
   const s = await sessions.createSession({ agent: "sample", cwd: dir });

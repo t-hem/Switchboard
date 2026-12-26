@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api/client.ts";
-import type { AgentInfo, HostState, Session } from "../types.ts";
+import { relativeTime } from "../state/relativeTime.ts";
+import type { AgentInfo, HostState, SavedSession, Session } from "../types.ts";
 
 export function NewSessionModal({
   hosts,
@@ -21,6 +22,8 @@ export function NewSessionModal({
   const [agent, setAgent] = useState("");
   const [cwd, setCwd] = useState("");
   const [workspaces, setWorkspaces] = useState<string[] | null>(null);
+  const [saved, setSaved] = useState<SavedSession[]>([]);
+  const [resumeId, setResumeId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,12 +32,23 @@ export function NewSessionModal({
   const available = agents.filter((a) => a.available);
   const missing = agents.filter((a) => !a.available);
 
+  const reopenable = saved.filter((s) => s.agent === agent);
+  const named = reopenable.filter((s) => s.name);
+  const unnamed = reopenable.filter((s) => !s.name);
+  // A saved session reopens where it was: the harness looks its conversation up by directory.
+  const reopening = reopenable.find((s) => s.conversationId === resumeId);
+  const directory = reopening?.cwd ?? cwd;
+
   useEffect(() => {
     setCwd("");
     if (!host) return;
     setAgent(available[0]?.name ?? "");
     setWorkspaces(null);
+    setSaved([]);
+    setResumeId("");
     let cancelled = false;
+    // An older daemon has no such route: the field stays hidden.
+    void api.savedSessions(host.entry).then((list) => { if (!cancelled) setSaved(list); }).catch(() => {});
     void api
       .workspaces(host.entry)
       .then((list) => {
@@ -54,11 +68,15 @@ export function NewSessionModal({
   }, [host?.entry.id]);
 
   const submit = async (): Promise<void> => {
-    if (!host || !agent || !cwd.trim()) return;
+    if (!host || !agent || !directory.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      const session = await api.createSession(host.entry, { agent, cwd: cwd.trim() });
+      const session = await api.createSession(host.entry, {
+        agent,
+        cwd: directory.trim(),
+        ...(reopening && { resume: { conversationId: reopening.conversationId }, ...(reopening.label && { label: reopening.label }) }),
+      });
       onCreated(host.entry.id, session);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "could not start the session");
@@ -95,7 +113,7 @@ export function NewSessionModal({
             )}
 
             <Field label="Agent">
-              <select className={INPUT} value={agent} onChange={(e) => setAgent(e.target.value)}>
+              <select className={INPUT} value={agent} onChange={(e) => { setAgent(e.target.value); setResumeId(""); }}>
                 {available.map((a) => (
                   <option key={a.name} value={a.name}>
                     {a.name}{a.bridge?.installed && a.bridge.capabilities.includes("launch") ? " · Bridge" : ""}
@@ -117,11 +135,32 @@ export function NewSessionModal({
               )}
             </Field>
 
+            {reopenable.length > 0 && (
+              <Field label="Saved session">
+                <select className={INPUT} value={resumeId} onChange={(e) => setResumeId(e.target.value)}>
+                  <option value="">— start a new one —</option>
+                  {named.map((s) => (
+                    <option key={s.conversationId} value={s.conversationId}>{s.name}</option>
+                  ))}
+                  {unnamed.length > 0 && (
+                    <optgroup label="Not named">
+                      {unnamed.map((s) => (
+                        <option key={s.conversationId} value={s.conversationId}>
+                          {s.title ?? s.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? s.cwd} · {relativeTime(s.lastUsedAt, Date.now())}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </Field>
+            )}
+
             <Field label="Directory">
               {workspaces !== null && workspaces.length > 0 && (
                 <select
                   className={`${INPUT} mb-2`}
-                  value={workspaces.includes(cwd) ? cwd : ""}
+                  value={workspaces.includes(directory) ? directory : ""}
+                  disabled={!!reopening}
                   onChange={(e) => setCwd(e.target.value)}
                 >
                   <option value="">— pick a repo —</option>
@@ -137,7 +176,8 @@ export function NewSessionModal({
                   or the roots are misconfigured. */}
               <input
                 className={INPUT}
-                value={cwd}
+                value={directory}
+                disabled={!!reopening}
                 placeholder="or type a path"
                 onChange={(e) => setCwd(e.target.value)}
                 spellCheck={false}
@@ -164,7 +204,7 @@ export function NewSessionModal({
           <button
             className="rounded bg-neutral-200 px-3 py-1.5 text-sm font-medium text-neutral-900 hover:bg-white disabled:opacity-40"
             onClick={() => void submit()}
-            disabled={busy || !host || !agent || !cwd.trim()}
+            disabled={busy || !host || !agent || !directory.trim()}
           >
             {busy ? "Starting…" : "Start"}
           </button>
@@ -175,7 +215,7 @@ export function NewSessionModal({
 }
 
 const INPUT =
-  "w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-100 outline-none focus:border-neutral-500";
+  "w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-100 outline-none focus:border-neutral-500 disabled:opacity-40";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (

@@ -13,6 +13,7 @@
     "accept:sync": "node acceptance/agent-sync.mjs",
     "accept:claim": "node acceptance/claim.mjs",
     "accept:mobile": "node acceptance/mobile.mjs",
+    "accept:saved": "node --import tsx acceptance/saved-sessions.mjs",
     "accept:display": "node --import tsx acceptance/display.mjs"
   },
   "dependencies": {

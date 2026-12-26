@@ -7,6 +7,7 @@ import type {
   Orphan,
   OrphanKillResult,
   KeepEntry,
+  SavedSession,
   Session,
 } from "../types.ts";
 
@@ -95,8 +96,10 @@ export const api = {
   createSession: (
     entry: HostEntry,
     // The daemon also accepts label/extraArgs for programmatic callers.
-    body: { agent: string; cwd: string; cols?: number; rows?: number },
+    body: { agent: string; cwd: string; cols?: number; rows?: number; label?: string; resume?: { conversationId: string } },
   ): Promise<Session> => request(entry, "/sessions", { method: "POST", body: JSON.stringify(body) }),
+
+  savedSessions: (entry: HostEntry): Promise<SavedSession[]> => request(entry, "/saved-sessions"),
 
   setSessionTitle: (entry: HostEntry, id: string, title: string | null): Promise<void> =>
     request(entry, `/sessions/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({title}) }),

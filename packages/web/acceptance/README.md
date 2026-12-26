@@ -35,7 +35,8 @@ mocks, no stubs. They exercise browser interactions end to end.
   quick key emits (asserted against `cat -v`, so `Esc` really is `0x1b` and `↑`
   really is `CSI A`). Needs `prompt`, `raw` and `interruptible` agents — see the
   script header.
-
+- `saved-sessions.mjs` (`npm run accept:saved`): the New session dialog reopening a saved session,
+  against its own daemon with the Bridge's sample harness and a production build of the client.
 - `display.mjs`: a disposable tmux server, host and Vite server with the real
   TerminalView: history, scrolling, wrapping, taps, drags, desktop clicks, keyboard focus and echo latency. Starts
   everything itself; run `npm run accept:display -w @switchboard/web`.

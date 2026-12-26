@@ -21,6 +21,8 @@ export type OwnerOptions = {
   label: string;
   /** Called after every state change. */
   onChange(state: BridgeState): void;
+  /** Called when a turn is seen: starting, ending, or under way when the connection was made. */
+  onTurn?(): void;
   /** Stop reconnecting once this is false (the PTY exited). */
   alive(): boolean;
 };
@@ -89,6 +91,7 @@ export class BridgeOwner {
     this.#attention = new Map(s.attention.map((a) => [a.key, { kind: a.kind, since: Date.parse(a.since) }]));
     this.state = { ...this.state, conversationId: s.conversationId, title: s.title, ready: s.ready, profile: s.profile ?? null, attention: this.#oldest() };
     this.#opts.onChange(this.state);
+    if (s.turn === "busy") this.#opts.onTurn?.();
   }
 
   #oldest(): BridgeState["attention"] {
@@ -113,12 +116,16 @@ export class BridgeOwner {
         this.#attention.delete(String(d.key));
         this.state = { ...this.state, attention: this.#oldest() };
         break;
+      case "turn.completed":
+        this.#opts.onTurn?.();
+        return;
       case "turn.failed": {
         const e = (d.error ?? {}) as { code?: unknown; message?: unknown };
         this.state = { ...this.state, stall: { stopReason: String(e.code ?? "error").slice(0, 32), message: typeof e.message === "string" && e.message.trim() ? e.message.slice(0, 1000) : null, at: Date.now() } };
         break;
       }
       case "turn.started":
+        this.#opts.onTurn?.();
         if (!this.state.stall) return;
         this.state = { ...this.state, stall: null };
         break;

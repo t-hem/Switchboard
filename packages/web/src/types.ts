@@ -115,6 +115,16 @@ export type KeepEntry = {
   state: "running" | "restoring" | "waiting" | "failed"; detail?: string; sessionId?: string;
 };
 
+/** A closed conversation the host can reopen (GET /saved-sessions), newest first. */
+export type SavedSession = {
+  conversationId: string; harness: string; agent: string; cwd: string; lastUsedAt: number;
+  /** The operator's name for it, or the label it was launched with. */
+  name: string | null;
+  label?: string;
+  /** The harness's own title. */
+  title?: string;
+};
+
 export type HostState = {
   entry: HostEntry;
   status: HostStatus;
