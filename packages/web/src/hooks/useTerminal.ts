@@ -2,7 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { probeStreamAccess, streamUrl } from "../api/client.ts";
+import { api, probeStreamAccess, streamUrl } from "../api/client.ts";
 import type { HostEntry } from "../types.ts";
 import { sgrWheelReports, TerminalSnapshots, wheelNotches, type TerminalSnapshot } from "./terminalSnapshots.ts";
 
@@ -23,6 +23,8 @@ const RESIZE_DEBOUNCE_MS = 150;
  */
 const ENTER_MIN_GAP_MS = 40;
 const ENTER_MAX_WAIT_MS = 250;
+/** How long Ctrl-Shift-V's paste event has to bring something before the clipboard is read. */
+const PLAIN_PASTE_WAIT_MS = 150;
 const BACKOFF_START_MS = 500;
 const BACKOFF_MAX_MS = 30_000;
 /**
@@ -49,6 +51,8 @@ export type TerminalHandle = {
    *  simply `send(line + "\r")`. */
   sendLine: (line: string) => void;
   reconnect: () => void;
+  /** What is happening to a pasted image, while there is something to say. */
+  pasteNotice: string | null;
   /** Put the keyboard in the terminal. */
   focus: () => void;
   /** False while the viewport is scrolled up, so the live view can be offered back. */
@@ -87,6 +91,7 @@ export function useTerminal({
   const [evictedBy, setEvictedBy] = useState<string | null>(null);
   const [lockedBy, setLockedBy] = useState<string | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   // State, not a ref: the scrollbar renders nothing until this exists, and xterm
   // only creates it inside the effect below — after any child has already mounted.
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
@@ -215,6 +220,10 @@ export function useTerminal({
      * with a selection it copies, without one it is still an interrupt. That split
      * matters — interrupting an agent mid-turn is the single most used key here.
      *
+     * Ctrl-V is the browser's paste, not ^V. A harness answers ^V by reading the
+     * clipboard of the machine it runs on, which is not the one the operator copied
+     * on. Text then goes through xterm's own paste, and images through `onPaste`.
+     *
      * Ctrl-A is deliberately NOT handled. Selecting the terminal buffer with
      * `selectAll()` does not match what the chord does everywhere else in a browser:
      * the handler only runs when the terminal has focus, so the same key selected
@@ -228,6 +237,7 @@ export function useTerminal({
      * to a stopped process that is not reading. The session is simply lost, which is
      * exactly what happened on 2026-09-15. There is no useful meaning to give it.
      */
+    let plainPaste: number | undefined;
     term.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
       if (event.type !== "keydown") return true;
       if (!event.ctrlKey && !event.metaKey) return true;
@@ -240,12 +250,71 @@ export function useTerminal({
         event.preventDefault();
         return false;
       }
+      // No preventDefault: the browser's own paste event is the point.
+      if (key === "v" && !event.altKey) {
+        if (event.shiftKey) plainPaste = window.setTimeout(readClipboardImages, PLAIN_PASTE_WAIT_MS);
+        return false;
+      }
       if (key === "z" && !event.shiftKey) {
         event.preventDefault();
         return false;
       }
       return true;
     });
+
+    /**
+     * Images on the clipboard: saved on the session's host, then pasted as the path
+     * of that file, which harnesses attach like a file dropped on their terminal.
+     * Anything that also has text is a text paste, as from a spreadsheet or a page.
+     * Captured on the way down, before xterm's own listener on its textarea.
+     *
+     * Ctrl-Shift-V is a plain-text paste, for which Chrome offers no image. If it
+     * brings nothing, the clipboard is read directly. The browser may ask first,
+     * which is why Ctrl-V does not go this way.
+     */
+    let noticeTimer: number | null = null;
+    const notice = (text: string | null, forMs?: number): void => {
+      if (disposed) return;
+      if (noticeTimer !== null) window.clearTimeout(noticeTimer);
+      noticeTimer = forMs === undefined ? null : window.setTimeout(() => setPasteNotice(null), forMs);
+      setPasteNotice(text);
+    };
+    const pasteImages = async (images: Blob[]): Promise<void> => {
+      notice("Sending the image…");
+      try {
+        for (const image of images) {
+          const { path } = await api.uploadImage(entry, sessionId, image);
+          if (disposed) return;
+          term.paste(path);
+        }
+        notice(null);
+      } catch (err) {
+        notice(`Could not paste the image: ${err instanceof Error ? err.message : "upload failed"}`, 8000);
+      }
+    };
+    const onPaste = (event: ClipboardEvent): void => {
+      const data = event.clipboardData;
+      const text = data?.getData("text/plain");
+      const images = [...(data?.files ?? [])].filter((file) => file.type.startsWith("image/"));
+      if (text || images.length > 0) window.clearTimeout(plainPaste);
+      if (text || images.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void pasteImages(images);
+    };
+    const readClipboardImages = async (): Promise<void> => {
+      try {
+        const images: Blob[] = [];
+        for (const item of (await navigator.clipboard?.read?.()) ?? []) {
+          const type = item.types.find((t) => t.startsWith("image/"));
+          if (type && !item.types.includes("text/plain")) images.push(await item.getType(type));
+        }
+        if (images.length > 0 && !disposed) await pasteImages(images);
+      } catch {
+        notice("The browser did not allow reading the clipboard. Ctrl+V pastes images without asking.", 8000);
+      }
+    };
+    host.addEventListener("paste", onPaste, true);
 
     /**
      * Give touch scrolling back to the browser.
@@ -733,6 +802,10 @@ export function useTerminal({
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
       observer.disconnect();
+      host.removeEventListener("paste", onPaste, true);
+      window.clearTimeout(plainPaste);
+      if (noticeTimer !== null) window.clearTimeout(noticeTimer);
+      setPasteNotice(null);
       viewportElement?.removeEventListener("touchstart", stopTouch);
       viewportElement?.removeEventListener("touchmove", stopTouch);
       viewportElement?.removeEventListener("touchstart", onDragStart);
@@ -755,5 +828,5 @@ export function useTerminal({
     };
   }, [entry, sessionId, container, clientId, clientLabel, reconnectNonce]);
 
-  return { state, exitCode, evictedBy, lockedBy, send, sendLine, reconnect, focus, atBottom, scrollToBottom, viewport };
+  return { state, exitCode, evictedBy, lockedBy, send, sendLine, reconnect, focus, pasteNotice, atBottom, scrollToBottom, viewport };
 }

@@ -16,6 +16,7 @@ import { captureTerminal, TmuxInputModes } from '../../host/src/platform/tmux-di
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const dir = fs.mkdtempSync('/tmp/sw-display-accept-');
 const socket = path.join(dir, 'test.sock');
+process.env.SWITCHBOARD_DIR = dir;
 const tmux = (...args) => execFileSync('/usr/bin/tmux', ['-S', socket, ...args], {encoding:'utf8'}).trim();
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const failures = [];
@@ -89,6 +90,37 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('INPUT keyboard works'));
   console.log('PASS latest output and keyboard input');
+  // Pasting. The keys must leave the paste to the browser, and an image must arrive as a file's path.
+  await browser.defaultBrowserContext().overridePermissions(new URL(url).origin, ['clipboard-read','clipboard-write','clipboard-sanitized-write']);
+  const paste = async (shift = false) => {
+    await page.keyboard.down('Control'); if (shift) await page.keyboard.down('Shift');
+    await page.keyboard.press('KeyV', {commands:[shift ? 'PasteAndMatchStyle' : 'Paste']});
+    if (shift) await page.keyboard.up('Shift'); await page.keyboard.up('Control');
+  };
+  const received = text => page.waitForFunction(text => document.querySelector('.xterm-rows')?.textContent.includes(text), {timeout:5000}, text);
+  for (const shift of [false, true]) {
+    await page.evaluate(text => navigator.clipboard.writeText(text), `text${shift}`);
+    await paste(shift); await page.keyboard.press('Enter');
+    await received(`text${shift}`);
+  }
+  for (const shift of [false, true]) {
+    await page.evaluate(async () => {
+      const canvas = Object.assign(document.createElement('canvas'), {width:8, height:8}); canvas.getContext('2d').fillRect(0,0,8,8);
+      const image = await new Promise(done => canvas.toBlob(done, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({'image/png':image})]);
+    });
+    const images = path.join(dir, 'pasted-images');
+    const before = fs.existsSync(images) ? fs.readdirSync(images) : [];
+    await paste(shift);
+    await pause(1000);
+    const added = (fs.existsSync(images) ? fs.readdirSync(images) : []).filter(name => !before.includes(name));
+    check(added.length === 1, `Ctrl${shift ? '+Shift' : ''}+V uploads the image (${added.length})`);
+    if (added.length) await received(path.join(images, added[0]));
+    await page.keyboard.press('Enter');
+    await pause(200);
+  }
+  assert.deepEqual(failures, []);
+  console.log('PASS Ctrl+V and Ctrl+Shift+V paste text, and images as files on the host');
   const latencies = [];
   const measureKey = async (key, expected) => {
     await page.evaluate(expected => {

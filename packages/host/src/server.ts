@@ -4,6 +4,7 @@ import { object, toolName } from "./tasks/launch-request.js";
 import type { Binding } from "./tasks/result-mcp.js";
 import path from "node:path";
 import { configDir } from "./config.js";
+import { MAX_IMAGE_BYTES, savePastedImage } from "./pasted-images.js";
 import { authorizeIntake, submission, registerTaskIntake } from "./tasks/intake.js";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
@@ -577,6 +578,15 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         throw new SessionError("Use a single-line title of up to 256 characters, or null to clear it", 400);
       deps.sessions.setCustomTitle(req.params.id, title?.trim() || null);
       return reply.code(204).send();
+    });
+
+    // An image pasted in the browser. Answers the path of the saved file, which the client pastes.
+    api.addContentTypeParser(/^image\//, { parseAs: "buffer", bodyLimit: MAX_IMAGE_BYTES }, (_req, body, done) => done(null, body));
+    api.post<{ Params: IdParams }>("/sessions/:id/images", { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {
+      if (!deps.sessions.get(req.params.id)) throw new SessionError(`unknown session: ${req.params.id}`, 404);
+      const saved = Buffer.isBuffer(req.body) ? await savePastedImage(path.join(configDir(), "pasted-images"), req.body) : null;
+      if (!saved) throw new SessionError("Expected a PNG, JPEG, GIF or WebP image", 415);
+      return reply.code(201).send({ path: saved });
     });
 
     api.delete<{ Params: IdParams }>("/sessions/:id", async (req, reply) => {

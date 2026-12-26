@@ -41,7 +41,7 @@ async function request<T>(
   try {
     const headers = new Headers(rest.headers);
     if (auth) headers.set("Authorization", `Bearer ${entry.token}`);
-    if (rest.body !== undefined) headers.set("Content-Type", "application/json");
+    if (rest.body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
 
     const res = await fetch(`${normaliseBaseUrl(entry.baseUrl)}${path}`, {
       ...rest,
@@ -100,6 +100,10 @@ export const api = {
 
   setSessionTitle: (entry: HostEntry, id: string, title: string | null): Promise<void> =>
     request(entry, `/sessions/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({title}) }),
+
+  /** Saves an image on the session's host and answers its path there. */
+  uploadImage: (entry: HostEntry, id: string, image: Blob): Promise<{ path: string }> =>
+    request(entry, `/sessions/${encodeURIComponent(id)}/images`, { method: "POST", body: image, headers: { "Content-Type": image.type } }, 60000),
 
   keepList: (entry: HostEntry): Promise<KeepEntry[]> => request(entry, "/bridge/persistence"),
   keepActive: (entry: HostEntry, conversationId: string, body: { harness: string; agent: string; cwd: string; label?: string }): Promise<KeepEntry> =>

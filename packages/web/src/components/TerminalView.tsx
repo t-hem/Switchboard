@@ -106,6 +106,11 @@ export function TerminalView({
         <TerminalScrollbar viewport={term.viewport} />
         {/* Scrolled up with output still arriving, there is otherwise no way back to
             the live view on a phone — no End key, and the buffer keeps growing. */}
+        {term.pasteNotice && (
+          <div role="status" className="absolute bottom-3 left-3 rounded border border-neutral-600 bg-neutral-900/90 px-3 py-2 text-xs text-neutral-100 shadow-lg">
+            {term.pasteNotice}
+          </div>
+        )}
         {!term.atBottom && (
           <button
             onClick={term.scrollToBottom}

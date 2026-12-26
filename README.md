@@ -78,6 +78,7 @@ The table below describes host administration calls using the host bearer token.
 | `GET` | `/sessions/:id` | One session, or 404. |
 | `POST` | `/sessions/:id/deliveries` | Queue a follow-up prompt through the session's Bridge binding. Poll `GET /sessions/:id/deliveries/:deliveryId`. See [follow-up delivery](FOLLOW-UP-DELIVERY.md). |
 | `PUT` | `/sessions/:id/title` | Set an operator title with `{"title":"Build review"}`. Send `{"title":null}` to clear it. Requires the host administration bearer. |
+| `POST` | `/sessions/:id/images` | A PNG, JPEG, GIF or WebP body of up to 20 MB → `{ path }`, the file saved in `~/.switchboard/pasted-images`. The web client sends pasted images here and pastes the path. Files are removed after 7 days, when the next image arrives. |
 | `DELETE` | `/sessions/:id` | SIGTERM, then SIGKILL after 3s. Answers 204 immediately; escalation continues in the background. |
 | `POST` | `/control/claim` | `{ clientId, clientLabel }` → takes the single-client lock, evicting the previous holder's streams. |
 | `GET` | `/workspaces` | Directories one level under `workspaceRoots` that contain a `.git`, cached 60s. |
