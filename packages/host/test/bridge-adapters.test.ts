@@ -38,6 +38,23 @@ test("probes are cached per executable and redone when the file changes", async 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a failed probe is not kept: a launch asks again at once, a status read after a while", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sb-bridge-"));
+  try {
+    // The file itself never changes, like a wrapper that was slow once.
+    const exe = path.join(dir, "sample-harness");
+    fs.writeFileSync(exe, `#!/bin/sh\n[ -e "${dir}/ok" ] && echo 'sample-harness 1.2.0' || exit 1\n`, { mode: 0o755 });
+    const b = new BridgeAdapters(() => process.env);
+    const pending = b.probe(exe);
+    assert.strictEqual(b.probe(exe, undefined, true), pending, "a launch joins a probe already running");
+    assert.equal((await pending)?.installed, false);
+    fs.writeFileSync(path.join(dir, "ok"), "");
+    assert.strictEqual(b.probe(exe), pending, "status reads do not probe every time");
+    assert.equal((await b.probe(exe, undefined, true))?.installed, true);
+    assert.equal((await b.probe(exe))?.installed, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("an agent can name its adapter when its cmd wraps a harness under another name", async () => {
   const { parseAgentsPayload } = await import("../src/agentsvalidate.ts");
   const ok = parseAgentsPayload({ updatedAt: 1, agents: { "claude 2": { cmd: "claude-2", adapter: "claude-code" } } });

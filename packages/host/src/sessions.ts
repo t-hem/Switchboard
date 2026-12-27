@@ -447,11 +447,14 @@ export class SessionManager {
       if (task) throw new SessionError("No Bridge adapter for this agent", 400);
       return null;
     }
-    const probed = await bridge.probe(executable, adapterId);
+    const probed = await bridge.probe(executable, adapterId, true);
     const needs = opts.resume ? ["launch", "resume"] : task ? ["launch", "deliver", "mcp", ...(toolPolicyFor(adapter.manifest.id, opts.taskMcp!) ? ["toolPolicy"] : [])] : ["launch"];
     if (task && !(probed?.installed && needs.every((c) => probed.capabilities.includes(c))))
       throw new SessionError(`${adapter.manifest.id} cannot take Bridge task launches here`, 400);
-    if (!probed?.installed || !needs.every((c) => probed.capabilities.includes(c))) return null;
+    if (!probed?.installed || !needs.every((c) => probed.capabilities.includes(c))) {
+      console.log(`[bridge] launching ${opts.agent} as a plain terminal, without its saved name or messages: ${probed?.reasons?.map((r) => r.message).join("; ") || `${adapter.manifest.id} does not offer ${needs.join(" and ")} here`}`);
+      return null;
+    }
     return { adapter, executable };
   }
 
