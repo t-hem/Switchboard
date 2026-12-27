@@ -79,6 +79,9 @@ The table below describes host administration calls using the host bearer token.
 | `GET` | `/sessions/:id` | One session, or 404. |
 | `POST` | `/sessions/:id/deliveries` | Queue a follow-up prompt through the session's Bridge binding. Poll `GET /sessions/:id/deliveries/:deliveryId`. See [follow-up delivery](FOLLOW-UP-DELIVERY.md). |
 | `PUT` | `/sessions/:id/title` | Set an operator title with `{"title":"Build review"}`. Send `{"title":null}` to clear it. Requires the host administration bearer. |
+| `PUT` | `/sessions/:id/attention-request` | `{ id, reason, since }`: the agent needs the operator, so its row flashes orange with the reason (red while a native prompt is open). Relay sends it for `request_attention`. `since` is epoch milliseconds. Repeating an `id` changes nothing, even after a dismissal; a new `id` replaces the request. 409 once the session has exited. |
+| `DELETE` | `/sessions/:id/attention-request` | Clears it. Answers 204 when there is none. |
+| `POST` | `/sessions/:id/attention-request/dismiss` | `{ id }`: the operator dismissed that request. It stops flashing, and session reads show it with `dismissedAt` until it is cleared or replaced. A dismissal is not an approval; Relay tells the agent so. 409 if that `id` is no longer the open request. |
 | `POST` | `/sessions/:id/images` | A PNG, JPEG, GIF or WebP body of up to 20 MB → `{ path }`, the file saved in `~/.switchboard/pasted-images`. The web client sends pasted images here and pastes the path. Files are removed after 7 days, when the next image arrives. |
 | `DELETE` | `/sessions/:id` | SIGTERM, then SIGKILL after 3s. Answers 204 immediately; escalation continues in the background. |
 | `POST` | `/control/claim` | `{ clientId, clientLabel }` → takes the single-client lock, evicting the previous holder's streams. |

@@ -15,7 +15,7 @@ import { RingBuffer } from "./ringbuffer.js";
 import { SessionDeliveryError, type SessionReceipt } from "./session-delivery.js";
 import { SavedSessions, type SavedSession } from "./saved-sessions.js";
 import { ConversationTitles, conversationKey, observerDir, titleHarness } from "./titles.js";
-import type { HostConfig, Session } from "./types.js";
+import type { AttentionRequest, HostConfig, Session } from "./types.js";
 import type { BridgeAdapters } from "./bridge/adapters.js";
 import { BridgeOwner, type BridgeState } from "./bridge/owner.js";
 import { cleanup as bridgeCleanup, prepare as bridgePrepare, type InstalledAdapter } from "harness-bridge/host";
@@ -282,6 +282,39 @@ export class SessionManager {
     if (session.conversation) {
       try { this.#titles.set(session.conversation, title); }
       catch (err) { console.log(`[session ${id}] conversation title not saved: ${err instanceof Error ? err.message : String(err)}`); }
+    }
+  }
+
+  /** Set or clear what the agent asks of the operator. Repeating a request keeps its dismissal. */
+  setAttentionRequest(id: string, request: Omit<AttentionRequest, "dismissedAt"> | null): void {
+    const { session } = this.#require(id);
+    if (!request && !session.attentionRequest) return;
+    if (request && session.status !== "running") throw new SessionError("The session has exited", 409);
+    if (request && request.id === session.attentionRequest?.id) return;
+    this.#storeAttentionRequest(session, request ?? undefined);
+    console.log(`[session ${id}] attention ${request ? `requested (${request.id})` : "request cleared"}`);
+  }
+
+  /** The operator saw the request. It names the one they saw: a newer request keeps flashing. */
+  dismissAttentionRequest(id: string, requestId: string): void {
+    const { session } = this.#require(id);
+    const current = session.attentionRequest;
+    if (current?.id !== requestId) throw new SessionError("That request is no longer open", 409);
+    if (current.dismissedAt !== undefined) return;
+    this.#storeAttentionRequest(session, { ...current, dismissedAt: Date.now() });
+    console.log(`[session ${id}] attention request dismissed (${requestId})`);
+  }
+
+  #storeAttentionRequest(session: Session, next: AttentionRequest | undefined): void {
+    const previous = session.attentionRequest;
+    if (next) session.attentionRequest = next;
+    else delete session.attentionRequest;
+    try {
+      this.backend.save?.(session);
+    } catch (err) {
+      if (previous) session.attentionRequest = previous;
+      else delete session.attentionRequest;
+      throw err;
     }
   }
 
@@ -686,6 +719,7 @@ export class SessionManager {
       session.status = "exited";
       session.exitCode = exitCode;
       session.lastOutputAt = Date.now();
+      delete session.attentionRequest;
       // The ledger entry is cleared here rather than when a kill is *requested*, so a
       // process that refuses to die stays on record and is reported as an orphan.
       if (!this.backend.persistent) this.ledger.remove(id);

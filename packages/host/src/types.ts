@@ -2,6 +2,9 @@
 
 export type SessionStatus = "running" | "exited";
 
+/** Times are epoch milliseconds. `id` is the caller's, so a dismissal can't hit a newer request. */
+export type AttentionRequest = { id: string; reason: string; since: number; dismissedAt?: number };
+
 export type Session = {
   id: string;
   managed?: { source:string; taskId:string; kind:"temporary"|"permanent" };
@@ -42,6 +45,12 @@ export type Session = {
    * reported it. Attached per response from the session's binding; never persisted.
    */
   attention?: { kind: "approval" | "question"; since: number };
+  /**
+   * The agent asked for the operator with its own tool call (Relay's request_attention) and has
+   * not cleared it. Unlike `attention` it outlives the turn. Dismissing it only stops the flash:
+   * it is never an approval. Kept, dismissed, until the caller clears or replaces it.
+   */
+  attentionRequest?: AttentionRequest;
   /**
    * Read out of the rendered scrollback with the agent's own `display` patterns and
    * attached per response — never persisted, never acted on. Absent when nothing

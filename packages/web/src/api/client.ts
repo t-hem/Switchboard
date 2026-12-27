@@ -104,6 +104,10 @@ export const api = {
   setSessionTitle: (entry: HostEntry, id: string, title: string | null): Promise<void> =>
     request(entry, `/sessions/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({title}) }),
 
+  /** Stops the flash for this one request. Relay tells the agent, as a dismissal and not an approval. */
+  dismissAttention: (entry: HostEntry, id: string, requestId: string): Promise<void> =>
+    request(entry, `/sessions/${encodeURIComponent(id)}/attention-request/dismiss`, { method: "POST", body: JSON.stringify({ id: requestId }) }),
+
   /** Saves an image on the session's host and answers its path there. */
   uploadImage: (entry: HostEntry, id: string, image: Blob): Promise<{ path: string }> =>
     request(entry, `/sessions/${encodeURIComponent(id)}/images`, { method: "POST", body: image, headers: { "Content-Type": image.type } }, 60000),

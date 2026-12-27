@@ -31,6 +31,8 @@ export type Session = {
   recovery?: string;
   /** An approval or question the harness is waiting on the operator to answer. */
   attention?: { kind: "approval" | "question"; since: number };
+  /** The agent asked for the operator itself. Outlives the turn; dismissing it is not an approval. */
+  attentionRequest?: { id: string; reason: string; since: number; dismissedAt?: number };
   /** Best-effort, read from scrollback by the host's agents.json patterns. Often absent. */
   model?: string;
   title?: string;

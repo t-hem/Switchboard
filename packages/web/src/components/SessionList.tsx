@@ -129,21 +129,25 @@ export function SessionList({
                 void api.killSession(state.entry, session.id).finally(onChanged);
               };
               const asking = reachable && session.status === "running" ? session.attention : undefined;
+              const request = reachable && session.status === "running" && session.attentionRequest?.dismissedAt === undefined ? session.attentionRequest : undefined;
+              // Red wins: a native prompt blocks the harness until it is answered.
+              const flash = asking ? { color: "bg-red-500", label: ASKING[asking.kind] }
+                : request ? { color: "bg-orange-500", label: `Needs your attention: ${request.reason}` } : null;
               const dropHere = drag !== null && drag.key !== key && drag.before === key;
               const dropAfter = drag !== null && drag.group.includes(key) && drag.before === null && key === group.at(-1) && drag.key !== key;
               return (
                 <div
                   key={key}
                   ref={(el) => { if (el) rowEls.current.set(key, el); else rowEls.current.delete(key); }}
-                  className={`relative flex w-full items-center gap-3 border-l-2 px-4 py-2.5 text-left transition-colors ${
+                  className={`relative flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-l-2 px-4 py-2.5 text-left transition-colors ${
                     selectedId === session.id
                       ? "border-l-neutral-300 bg-neutral-800/60"
                       : "border-l-transparent hover:bg-neutral-900"
                   } ${reachable ? "" : "opacity-50"} ${drag?.key === key ? "opacity-40" : ""}`}
                 >
-                  {asking && (
-                    <span className="attention-flash pointer-events-none absolute inset-y-0 -left-0.5 w-[3px] bg-red-500"
-                      title={ASKING[asking.kind]} aria-label={ASKING[asking.kind]} role="status" />
+                  {flash && (
+                    <span className={`attention-flash pointer-events-none absolute inset-y-0 -left-0.5 w-[3px] ${flash.color}`}
+                      title={flash.label} aria-label={flash.label} role="status" />
                   )}
                   {dropHere && <span className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-sky-400" />}
                   {dropAfter && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-sky-400" />}
@@ -249,6 +253,23 @@ export function SessionList({
                             : "✕"}
                       </span>
                     </>
+                  )}
+                  {request && (
+                    <div className="flex w-full items-start gap-2 pl-6">
+                      <span className="line-clamp-3 min-w-0 flex-1 break-words text-xs text-orange-400" title={request.reason}>{request.reason}</span>
+                      <button type="button" title="Stop the flash. The agent is told you dismissed this, not that you approved it."
+                        aria-label={`Dismiss the request from ${sessionTitle(session)}`}
+                        className="shrink-0 rounded px-1.5 text-xs text-neutral-300 hover:bg-neutral-800"
+                        onClick={async () => {
+                          setRenameError("");
+                          try {
+                            await api.dismissAttention(state.entry, session.id, request.id);
+                          } catch (err) {
+                            setRenameError(err instanceof Error ? err.message : "Could not dismiss the request");
+                          }
+                          onChanged();
+                        }}>Dismiss</button>
+                    </div>
                   )}
                 </div>
               );

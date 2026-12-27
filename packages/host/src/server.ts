@@ -583,6 +583,28 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       return reply.code(204).send();
     });
 
+    // The agent's own request for the operator, sent by Relay. Separate from the harness's
+    // `attention`, which its binding reports and clears.
+    api.put<{ Params: IdParams }>("/sessions/:id/attention-request", async (req, reply) => {
+      const body = object(req.body) ? req.body : {};
+      const { id, reason, since } = body;
+      if (typeof id !== "string" || !id || id.length > 128) throw new SessionError("id must be 1-128 characters", 400);
+      if (typeof reason !== "string" || !reason.trim() || reason.length > 2000) throw new SessionError("reason must be 1-2000 characters", 400);
+      if (typeof since !== "number" || !Number.isFinite(since)) throw new SessionError("since must be epoch milliseconds", 400);
+      deps.sessions.setAttentionRequest(req.params.id, { id, reason, since });
+      return reply.code(204).send();
+    });
+    api.delete<{ Params: IdParams }>("/sessions/:id/attention-request", async (req, reply) => {
+      deps.sessions.setAttentionRequest(req.params.id, null);
+      return reply.code(204).send();
+    });
+    api.post<{ Params: IdParams }>("/sessions/:id/attention-request/dismiss", async (req, reply) => {
+      const id = object(req.body) ? req.body.id : undefined;
+      if (typeof id !== "string") throw new SessionError("Expected the id of the request to dismiss", 400);
+      deps.sessions.dismissAttentionRequest(req.params.id, id);
+      return reply.code(204).send();
+    });
+
     // An image pasted in the browser. Answers the path of the saved file, which the client pastes.
     api.addContentTypeParser(/^image\//, { parseAs: "buffer", bodyLimit: MAX_IMAGE_BYTES }, (_req, body, done) => done(null, body));
     api.post<{ Params: IdParams }>("/sessions/:id/images", { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {
