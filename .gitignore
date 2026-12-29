@@ -15,3 +15,4 @@ Vibe_Scrollbar_Issue.png
 # Operator-local agent notes; never synced through the repo
 CLAUDE.md
 AGENTS.md
+__pycache__/
