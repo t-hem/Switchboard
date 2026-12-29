@@ -1,0 +1,11 @@
+[Unit]
+Description=Log Chrome memory use, to spot a leak in the Switchboard window
+
+[Service]
+ExecStart=/usr/bin/python3 %h/Switchboard/scripts/chrome-memory.py
+Restart=on-failure
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target

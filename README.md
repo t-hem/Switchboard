@@ -459,6 +459,10 @@ Pair it with an `OnFailure=` unit that writes the journal tail somewhere findabl
 raises a desktop notification. A daemon that is simply absent shows up in the client as
 a host that is offline, with no reason given.
 
+`scripts/switchboard-chrome-memory.service` is an optional user service for the Linux machine you
+open Switchboard on. It logs Chrome's memory use to the journal every hour, with a `WARNING` line when
+a process passes 750 MB, to show whether growth is in the Switchboard window or elsewhere in Chrome.
+
 ## Testing
 
 ```bash
