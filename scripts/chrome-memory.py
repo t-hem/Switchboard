@@ -9,7 +9,8 @@ Linux only. Reads /proc and prints to stdout; it never signals or changes a proc
   back     the process has dropped below 80% of the first mark
 
 Chrome does not say which page a process holds, so nothing here names Switchboard. Its page
-is never idle (a clock and a poll), which normally makes it the busiest one: see `busiest`.
+is never idle (a clock and a poll), which normally makes it the busiest one over an hour: see `busiest`. That is `unsure` for a page
+watched for less than half an hour, so that a video just opened is not taken for Switchboard.
 """
 import os
 import re
@@ -20,7 +21,7 @@ PROC = os.environ.get("CHROME_MEMORY_PROC", "/proc")
 CHECK_SECONDS = float(os.environ.get("CHROME_MEMORY_CHECK_SECONDS", "10"))
 SUMMARY_SECONDS = float(os.environ.get("CHROME_MEMORY_SUMMARY_SECONDS", "3600"))
 FIRST_MB, STEP_MB = 750, 500
-BUSY_SECONDS = 300
+BUSY_SECONDS, SETTLED_SECONDS = 3600, 1800
 WARNING, INFO = "<4>", "<6>"  # journal priorities
 
 
@@ -72,16 +73,17 @@ class Watch:
             (t0, w0) = p["history"][0]
             p["rate"] = (p["wakes"] - w0) / (now - t0) if now > t0 else 0.0
         pages = [p for p in found if p["kind"] == "page"]
-        busiest = max(pages, key=lambda p: p["rate"], default=None)
+        busiest = max((p for p in pages if now - p["first"] >= SETTLED_SECONDS), key=lambda p: p["rate"], default=None)
         for p in found:
-            self.report(p, self.seen.get(p["key"]), p is busiest)
+            p["busiest"] = "unsure" if now - p["first"] < SETTLED_SECONDS else "yes" if p is busiest else "no"
+            self.report(p, self.seen.get(p["key"]))
         self.seen = {p["key"]: p for p in found}
         if found and now >= self.next_summary and (self.next_summary or now - found[0]["first"] >= 2 * CHECK_SECONDS):
             self.next_summary = now + SUMMARY_SECONDS
             self.summary(found, pages, busiest)
 
-    def report(self, p, old, busiest):
-        what = self.describe(p, busiest)
+    def report(self, p, old):
+        what = self.describe(p)
         reached = level(p["mb"])
         # The peak only counts once it has moved: one from before this started says nothing new.
         spiked = level(p["peak"]) if old and p["peak"] > old["peak"] else 0
@@ -94,17 +96,17 @@ class Watch:
             p["level"] = 0
             log(INFO, f"back to normal: {what}")
 
-    def describe(self, p, busiest):
+    def describe(self, p):
         text = f"{p['kind']} pid={p['pid']} now={p['mb']}MB (swap {p['swap']}MB) peak={p['peak']}MB"
-        return text + (f" busiest={'yes' if busiest else 'no'}" if p["kind"] == "page" else "")
+        return text + (f" busiest={p['busiest']}" if p["kind"] == "page" else "")
 
     def summary(self, found, pages, busiest):
         total = sum(p["mb"] for p in found)
         largest = max(found, key=lambda p: p["mb"])
         log(INFO, f"chrome total={total}MB in {len(found)} processes, {len(pages)} pages; "
-                  f"largest: {self.describe(largest, largest is busiest)}")
+                  f"largest: {self.describe(largest)}")
         if busiest and busiest is not largest:
-            log(INFO, f"busiest page: {self.describe(busiest, True)}")
+            log(INFO, f"busiest page: {self.describe(busiest)}")
 
 
 def main():
