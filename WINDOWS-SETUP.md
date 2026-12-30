@@ -40,7 +40,7 @@ node -v      # must be v22+
 git --version
 ```
 
-Confirm Tailscale is installed, signed in as `hemming.thomas@`, and that this machine
+Confirm Tailscale is installed, signed in as `<your Tailscale account>`, and that this machine
 shows up in `tailscale status`.
 
 **Windows 10 only:** check `winver`. node-pty uses ConPTY, which needs build 1809 or
