@@ -11,6 +11,8 @@ export type LaunchRequest = {
   prompt?: string;
   mcpServers?: HttpServer[];
   tools?: string[];
+  /** A sandbox profile of the worker (host.json sandboxes). The task runs in it or not at all. */
+  sandbox?: string;
   idempotencyKey?: string;
 };
 
@@ -27,7 +29,7 @@ export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
   if (
     !object(body) ||
     !Object.keys(body).every((k) =>
-      ["id", "harness", "model", "cwd", "label", "prompt", "mcpServers", "tools", "idempotencyKey"].includes(k),
+      ["id", "harness", "model", "cwd", "label", "prompt", "mcpServers", "tools", "sandbox", "idempotencyKey"].includes(k),
     ) ||
     (body.id !== undefined && !validExternalId(body.id)) ||
     !toolName(body.harness) ||
@@ -42,6 +44,7 @@ export function parseLaunchRequest(body: unknown): TaskRequest | undefined {
     (typeof body.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,255}$/.test(body.model))
   )
     return;
+  if (body.sandbox !== undefined && (typeof body.sandbox !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(body.sandbox))) return;
   if (body.tools !== undefined && (!Array.isArray(body.tools) || !body.tools.every(toolName))) return;
   if (body.mcpServers !== undefined) {
     if (!Array.isArray(body.mcpServers) || body.mcpServers.length > 16) return;

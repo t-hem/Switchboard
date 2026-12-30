@@ -53,6 +53,14 @@ Supply the source in the submission body. On task reads, receipt lookups, stop r
 
 Omit `cwd` to use the host workspace. Omit `prompt` to open an interactive session with the requested model and MCP bindings. Tasks launch only on workers with Bridge task launches (`bridge.tasks`). The task `prompt` is sent as the first delivery. Use the task and session IDs from the create response for a later prompt. POST to `/tasks/{taskId}/sessions/{sessionId}/deliveries` with a body such as `{"mode":"immediate","content":"Please begin the audit.","idempotencyKey":"audit-first-turn"}`. The response is a delivery receipt. Poll the same URL with `/{deliveryId}` appended. See [follow-up delivery](FOLLOW-UP-DELIVERY.md). The `report_result` tool records final findings.
 
+### Run a task in a sandbox
+
+Add `"sandbox": "<profile>"` to run the task's harness under [bubblewrap](https://github.com/containers/bubblewrap). The worker's `host.json` defines the profile; the request can only name it. The task runs in that sandbox or not at all: a worker that doesn't list the profile in `GET /health` (`sandboxes`) gets no such task, and a launch that can't be sandboxed is refused with the reason. Only Vibe is supported so far.
+
+Inside, the harness can write its `cwd` and a private home that is discarded at the end. It sees its own processes only, has no network, and gets a minimal environment. Two things lead out: this task's `/task-mcp/` endpoints, and the profile's model helper. Anything a task leaves in its `cwd` is untrusted: don't run git, tests or scripts there outside the sandbox, and don't follow its links.
+
+If the sandbox or its model helper fails after the launch, the task becomes `failed`, and `execution.error` is `{ "code": "sandbox_failed", "message": <why> }`.
+
 ## Tasks and results
 
 | Application operation | Request |
@@ -72,7 +80,7 @@ The shared MCP tool `report_result` accepts `findings` and optional `artifacts`.
 {"version":2,"id":"t17","sessionId":"s4","status":"complete","reason":"requested_close","exitCode":null,"signal":null,"endedAt":"2026-12-23T20:00:00.000Z","error":null}
 ```
 
-`status` is `pending` (not launched yet), `open` (the PTY exists; a failed model turn or silence does not close it), `complete` (closure observed: `reason` is `exited` or `requested_close`, with `exitCode` when known; a stop the worker acknowledged reads `requested_close` with `endedAt: null` until it confirms the exit), `error` (a definitive launch failure, with `error.code` `spawn_refused` or `not_launched`) or `unknown` (a lost worker reply or unreachable host, until reconciled; never reported as a closure). `awaiting_result` and `stalled` remain in the v1 `status` during the transition. New consumers should read `execution` for the terminal and their own finish tool for the outcome.
+`status` is `pending` (not launched yet), `open` (the PTY exists; a failed model turn or silence does not close it), `complete` (closure observed: `reason` is `exited` or `requested_close`, with `exitCode` when known; a stop the worker acknowledged reads `requested_close` with `endedAt: null` until it confirms the exit), `error` (a definitive launch failure, with `error.code` `spawn_refused`, `sandbox_failed` or `not_launched`) or `unknown` (a lost worker reply or unreachable host, until reconciled; never reported as a closure). `awaiting_result` and `stalled` remain in the v1 `status` during the transition. New consumers should read `execution` for the terminal and their own finish tool for the outcome.
 
 An application can supply its own HTTP MCP servers and permitted tool names. Switchboard filters tool discovery and invocation on those servers. Native file and shell permissions belong to the harness, except on Pi, where a tool list leaves only the listed MCP tools. History redacts submitted MCP headers. The intake host keeps the upstream credentials in its private task database and gives the worker an attempt-scoped credential.
 
@@ -83,6 +91,26 @@ For local managed launches, configure the Linux tmux backend, install the reques
 The per-source `taskGate` defaults are `concurrency: 1`, `cooldownMs: 30000`, `deadlineMs: 300000` and JEV `threshold: 0.8`. The web client no longer offers a JEV switch; `PUT /task-gate` still turns it on, which requires the intake service to have `OPENROUTER_API_KEY`. **Settings → Tasks** shows each incoming request, the reply and local decision, and any JEV exchange. It also pins a source's new tasks to one worker (`PUT /operator/task-routes/{source}` with `{ "host": <name> | null }`); `null` returns the source to profile routing. The host administration routes are `GET/PUT /task-gate`, `GET /task-gate/requests` and `GET /task-gate/requests/{id}`.
 
 For optional source-specific routing, declare the source under `taskApplications` before configuring its profile. Requests still authenticate with the shared intake key. Configure `taskLaunch.hosts`, a worker-reachable `taskLaunch.mcpBaseUrl`, and source profiles under `taskLaunch.applications`. Configured profiles reference a host, workspace, absolute working directory and agent. They can restrict MCP destinations with `mcpUrls`, recognize successful upstream result tools with `resultTools`, and choose whether a completed temporary session closes. A compatible worker must report a Bridge adapter for the requested harness with `launch`, `deliver` and `mcp` in `GET /health` (`agents[].bridge`), and set `bridgeTasks`. See the [Linux deployment and recovery guide](LINUX-SESSIONS.md).
+
+A sandbox profile lives in the worker's `host.json`:
+
+```json
+"sandboxes": {
+  "reviews": {
+    "sources": ["review-app"],
+    "cwdRoots": ["/home/me/.local/share/review-app/desks"],
+    "read": ["/home/me/.local/share/uv/tools/mistral-vibe", "/home/me/.local/share/uv/python"],
+    "files": { ".vibe/config.toml": "/home/me/.config/review-app/vibe.toml" },
+    "env": { "MISTRAL_API_KEY": "dummy", "SSL_CERT_FILE": "{shared}/ca.pem" },
+    "helper": ["/usr/bin/python3", "/opt/review-app/model_proxy.py", "{private}", "{shared}"]
+  }
+}
+```
+
+- **`sources`** lists the intake sources that may use it. **`cwdRoots`** lists the folders a task's `cwd` must be inside, after links are resolved.
+- **`read`** adds read-only paths. `/usr`, parts of `/etc`, Node and Switchboard's `node_modules` are always readable. Paths that would expose the whole home folder or `/run` are refused.
+- **`files`** are copied into the private home at launch. **`env`** adds variables. The task can read both, so put no secrets in them.
+- **`helper`** is the sandbox's only way to a model. It runs outside, with your session's access. It gets a private folder and a shared one the sandbox can read, listens on `{shared}/proxy.sock` as an HTTP proxy, and prints `ready`. If it can't start, it prints one line saying why. Its stderr goes to the journal under `switchboard-sandbox`. When it stops, the task ends.
 
 ## Optional application integrations
 

@@ -75,6 +75,7 @@ type CreateSessionBody = {
   requiredBackend?: unknown;
   initialPrompt?: unknown;
   taskMcp?: unknown;
+  sandbox?: unknown;
   managed?:unknown;
   managedRoot?: unknown;
   agent?: unknown;
@@ -206,7 +207,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const probed = executable ? await settled(bridge.probe(executable, deps.registry.config.agents[a.name]?.adapter)) : null;
       return probed ? { ...a, bridge: probed } : a;
     }));
-    return { ...health, agents, ...(deps.hostConfig.bridge?.tasks && { bridgeTasks: true }), bridge: { adapters: bridge.discovery.adapters.map((x) => ({ id: x.manifest.id, revision: x.manifest.revision, executables: x.manifest.executables })) } };
+    return { ...health, agents, ...(deps.hostConfig.bridge?.tasks && { bridgeTasks: true, sandboxes: Object.keys(deps.hostConfig.sandboxes ?? {}) }), bridge: { adapters: bridge.discovery.adapters.map((x) => ({ id: x.manifest.id, revision: x.manifest.revision, executables: x.manifest.executables })) } };
   }
 
   // --- websocket stream -----------------------------------------------------
@@ -552,7 +553,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         || typeof managed.source!=="string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(managed.source)
         || typeof managed.taskId!=="string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(managed.taskId)
         || (managed.kind!=="permanent" && managed.kind!=="temporary"))) throw new SessionError("Invalid managed session identity",400);
+      if (body.sandbox !== undefined && (typeof body.sandbox !== "string" || !managed)) throw new SessionError("Only a managed task takes a sandbox", 400);
       const session = await deps.sessions.createSession({
+        sandbox: body.sandbox,
         managed:managed===undefined?undefined:{source:managed.source as string,taskId:managed.taskId as string,kind:managed.kind as "temporary"|"permanent"},
         taskMcp:body.taskMcp as Binding|undefined,
         agent,

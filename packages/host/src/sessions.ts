@@ -16,7 +16,8 @@ import { SessionDeliveryError, type SessionReceipt } from "./session-delivery.js
 import { SavedSessions, type SavedSession } from "./saved-sessions.js";
 import { ConversationTitles, conversationKey, observerDir, titleHarness } from "./titles.js";
 import type { AttentionRequest, HostConfig, Session } from "./types.js";
-import type { BridgeAdapters } from "./bridge/adapters.js";
+import { bundledAdapterRoot, type BridgeAdapters } from "./bridge/adapters.js";
+import { MCP_PORT, SANDBOX_ADAPTERS, checkSandbox, makeRunDir, openOwnSocket, sandboxCwd, sandboxSpec, supervisorArgv, type SandboxProfile } from "./sandbox/profile.js";
 import { BridgeOwner, type BridgeState } from "./bridge/owner.js";
 import { cleanup as bridgeCleanup, prepare as bridgePrepare, type InstalledAdapter } from "harness-bridge/host";
 import { BridgeRequestError } from "harness-bridge";
@@ -40,6 +41,8 @@ export type CreateOptions = {
   extraArgs?: string[];
   initialPrompt?: string;
   taskMcp?: import("./tasks/result-mcp.js").Binding;
+  /** Run the task in this sandbox profile (host.json sandboxes), or refuse it. */
+  sandbox?: string;
   label?: string;
   idempotencyKey?: string;
   /** Open this saved harness conversation instead of a new one (an operator session only). */
@@ -97,6 +100,9 @@ type SessionRuntime = {
  * Conversation keys predate the Bridge and use the old harness names, so titles saved for a
  * conversation survive the move. Adapters not listed here key by their own id.
  */
+const SANDBOX_FAILURE = "sandbox-failure";
+/** The node_modules folder the Bridge adapters load from: an adapter's relay runs inside the sandbox. */
+const bridgeModules = (): string => path.resolve(bundledAdapterRoot(), "..", "..");
 const LEGACY_CONVERSATION_KEYS: Record<string, string> = { "claude-code": "claude" };
 const conversationHarness = (adapterId: string): string => LEGACY_CONVERSATION_KEYS[adapterId] ?? adapterId;
 
@@ -462,16 +468,22 @@ export class SessionManager {
     if (this.#shuttingDown) throw new SessionError("Host is shutting down", 503);
     const resolvedAgent = this.registry.resolved(opts.agent);
     if (!resolvedAgent) throw new SessionError(`unknown agent: ${opts.agent}`, 400);
-    const cwd = validateCwd(opts.cwd);
+    let cwd = validateCwd(opts.cwd);
     if (opts.resume && !CONVERSATION_ID.test(opts.resume.conversationId))
       throw new SessionError("conversationId must be the harness's full conversation ID", 400);
+    const profile = opts.sandbox === undefined ? null : await this.#sandboxProfile(opts, adapter);
     const id = nanoid();
-    const socket = path.join(bridgeSocketDir(), `${id}.sock`);
+    const runDir = path.join(bridgeSocketDir(), `${id}.d`);
+    const socket = profile ? path.join(runDir, "bind", "b.sock") : path.join(bridgeSocketDir(), `${id}.sock`);
     const stateDir = path.join(this.#dir, "bridge", id);
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     const generation = 1;
     const task = opts.taskMcp?.delivery === "bridge-v1" ? opts.taskMcp : undefined;
     const policy = task && toolPolicyFor(adapter.manifest.id, task);
+    if (profile) {
+      try { cwd = sandboxCwd(profile, cwd); }
+      catch (err) { fs.rmSync(stateDir, { recursive: true, force: true }); throw new SessionError(`No sandbox: ${err instanceof Error ? err.message : String(err)}`, 400); }
+    }
     const request = {
       session: { id, generation }, executable, cwd, mode: task ? "managed" as const : "interactive" as const,
       extraArgs: [...resolvedAgent.args, ...(opts.extraArgs ?? [])], binding: { socket }, stateDir,
@@ -479,7 +491,7 @@ export class SessionManager {
       ...(task?.model && { model: task.model }),
       // The header is "Bearer <token>" from SWITCHBOARD_MCP_AUTHORIZATION, which the tmux start script
       // derives from the gate's token file (see mcpToken below): never in argv or an adapter-written file.
-      ...(task && { mcpServers: task.servers.map((s) => ({ name: s.name, transport: "http" as const, url: s.url, headers: { Authorization: { env: "SWITCHBOARD_MCP_AUTHORIZATION" } } })) }),
+      ...(task && { mcpServers: task.servers.map((s) => ({ name: s.name, transport: "http" as const, url: profile ? `http://127.0.0.1:${MCP_PORT}/task-mcp/${s.name}` : s.url, headers: { Authorization: { env: "SWITCHBOARD_MCP_AUTHORIZATION" } } })) }),
       ...(policy && { toolPolicy: policy, required: ["toolPolicy"] }),
     };
     const env = { ...(this.registry.env as Record<string, string>) };
@@ -495,8 +507,18 @@ export class SessionManager {
     if (this.#shuttingDown) { fs.rmSync(stateDir, { recursive: true, force: true }); throw new SessionError("Host is shutting down", 503); }
     Object.assign(env, plan.env ?? {});
     for (const name of plan.unsetEnv ?? []) delete env[name];
+    let argv: string[] = plan.argv;
+    if (profile) {
+      const spec = sandboxSpec(profile, { runDir, cwd, argv, planEnv: (plan.env ?? {}) as Record<string, string>, origin: new URL(task!.servers[0]!.url).origin,
+        names: task!.servers.map((s) => s.name), failure: path.join(stateDir, SANDBOX_FAILURE), modules: bridgeModules() });
+      const file = path.join(stateDir, "sandbox.json");
+      makeRunDir(runDir);
+      fs.writeFileSync(file, JSON.stringify(spec), { mode: 0o600 });
+      argv = supervisorArgv(file);
+    }
     const session: Session = {
       id,
+      ...(profile && { sandbox: { profile: opts.sandbox!, runDir } }),
       ...(opts.managed && { managed: opts.managed }),
       agent: opts.agent,
       cwd,
@@ -518,10 +540,11 @@ export class SessionManager {
     if (plan.cleanup && Object.keys(plan.cleanup).length > 0) fs.writeFileSync(cleanupFile(stateDir), JSON.stringify(plan.cleanup), { mode: 0o600 });
     let child: SessionHandle;
     try {
-      child = this.backend.create({ session, executable: plan.argv[0]!, args: plan.argv.slice(1), env, ...(task && { mcpToken: task.token }) });
+      child = this.backend.create({ session, executable: argv[0]!, args: argv.slice(1), env, ...(task && { mcpToken: task.token }) });
     } catch (err) {
       this.#bridgeCleanups.delete(id);
       fs.rmSync(stateDir, { recursive: true, force: true });
+      if (profile) fs.rmSync(runDir, { recursive: true, force: true });
       fs.rmSync(cleanupFile(stateDir), { force: true });
       for (const recovered of this.backend.recover?.() ?? []) {
         if (!this.#sessions.has(recovered.session.id)) this.#register(recovered.session, recovered.handle);
@@ -534,6 +557,18 @@ export class SessionManager {
     return session;
   }
 
+  /** The profile a task asked for, checked against this machine. Every doubt refuses the launch. */
+  async #sandboxProfile(opts: CreateOptions, adapter: InstalledAdapter): Promise<SandboxProfile> {
+    const profile = this.hostConfig.sandboxes?.[opts.sandbox!];
+    const refuse = (why: string): never => { throw new SessionError(`No sandbox: ${why}`, 400); };
+    if (!profile) return refuse(`this host has no profile ${opts.sandbox}`);
+    if (!opts.managed || !opts.taskMcp?.servers.length || this.backend.name !== "tmux") return refuse("it takes a managed task on the tmux backend");
+    if (!profile.sources.includes(opts.managed.source)) return refuse(`${opts.managed.source} may not use the profile ${opts.sandbox}`);
+    if (!SANDBOX_ADAPTERS.includes(adapter.manifest.id)) return refuse(`${adapter.manifest.id} is not supported in one`);
+    await checkSandbox(profile).catch((err: unknown) => refuse(err instanceof Error ? err.message : String(err)));
+    return profile;
+  }
+
   /** Cleanup instructions from each Bridge launch plan, run when the PTY exits. */
   readonly #bridgeCleanups = new Map<string, { adapter: InstalledAdapter; cleanup: Record<string, unknown> }>();
 
@@ -543,11 +578,13 @@ export class SessionManager {
     const adapterId = session.bridge.adapter;
     runtime.owner = new BridgeOwner({
       socket: session.bridge.socket,
+      ...(session.sandbox && { open: () => openOwnSocket(session.bridge!.socket) }),
       label: `session ${session.id}`,
       alive: () => session.status === "running",
       onTurn: () => this.#saveSession(runtime),
       onChange: (state: BridgeState) => {
-        if (state.conversationId)
+        // A sandboxed task could claim any conversation, and with it the name another session saved.
+        if (state.conversationId && !session.sandbox)
           this.#applyConversation(runtime, { harness: conversationHarness(adapterId), profile: state.profile ?? "", id: state.conversationId }, state.reason ?? "");
       },
     });
@@ -562,7 +599,7 @@ export class SessionManager {
     const pending = this.#bridgeCleanups.get(session.id);
     this.#bridgeCleanups.delete(session.id);
     const adapter = pending?.adapter ?? this.#bridge?.discovery.byId(session.bridge.adapter) ?? null;
-    const done = () => { fs.rmSync(stateDir, { recursive: true, force: true }); fs.rmSync(cleanupFile(stateDir), { force: true }); fs.rmSync(session.bridge!.socket, { force: true }); };
+    const done = () => { fs.rmSync(stateDir, { recursive: true, force: true }); fs.rmSync(cleanupFile(stateDir), { force: true }); if (session.sandbox) fs.rmSync(session.sandbox.runDir, { recursive: true, force: true }); else fs.rmSync(session.bridge!.socket, { force: true }); };
     if (!adapter) return done();
     bridgeCleanup(adapter, { cleanup: pending?.cleanup ?? storedCleanup(stateDir), stateDir }, { env: this.registry.env })
       .catch((err: unknown) => console.log(`[session ${session.id}] bridge cleanup failed: ${err instanceof Error ? err.message : String(err)}`))
@@ -726,6 +763,9 @@ export class SessionManager {
       // The ledger entry is cleared here rather than when a kill is *requested*, so a
       // process that refuses to die stays on record and is reported as an orphan.
       if (!this.backend.persistent) this.ledger.remove(id);
+      if (session.sandbox && session.bridge) {
+        try { session.failure = fs.readFileSync(path.join(session.bridge.stateDir, SANDBOX_FAILURE), "utf8"); } catch { /* it ran */ }
+      }
       this.backend.save?.(session);
       this.#finishBridge(runtime);
       this.recordExit?.(session);

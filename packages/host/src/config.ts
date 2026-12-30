@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { parseLaunch } from "./tasks/routing.js";
 import { defaultPolicy } from "./tasks/gate.js";
+import { parseSandboxes } from "./sandbox/profile.js";
 import type { AgentDef, AgentsConfig, HostConfig, ResolvedAgent } from "./types.js";
 
 /** Config lives in ~/.switchboard unless SWITCHBOARD_DIR overrides it (used by tests). */
@@ -133,6 +134,7 @@ export function loadHostConfig(): { config: HostConfig; created: boolean } {
     config: {
       ...(bridge && { bridge }),
       taskIntakeKey: raw.taskIntakeKey as string | undefined,
+      sandboxes: parseSandboxes(raw.sandboxes),
       taskApplications, taskGate, taskLaunch: parseLaunch(raw.taskLaunch, taskApplications),
       sessionBackend: backend,
       tmux: backend === "tmux" ? tmux as HostConfig["tmux"] : undefined,

@@ -18,6 +18,8 @@ export type BridgeState = {
 
 export type OwnerOptions = {
   socket: string;
+  /** Opens the socket of a sandboxed task, whose folder the task controls (sandbox/profile.ts openOwnSocket). */
+  open?(): { path: string; close(): void };
   label: string;
   /** Called after every state change. */
   onChange(state: BridgeState): void;
@@ -55,7 +57,9 @@ export class BridgeOwner {
     while (!this.#closed && this.#opts.alive()) {
       let client: BindingClient | null = null;
       try {
-        client = await BindingClient.connect(this.#opts.socket, { client: "switchboard", role: "owner", timeoutMs: 3000 });
+        const opened = this.#opts.open?.();
+        try { client = await BindingClient.connect(opened?.path ?? this.#opts.socket, { client: "switchboard", role: "owner", timeoutMs: 3000 }); }
+        finally { opened?.close(); }
         if (this.#closed) { client.close(); return; }
         this.#client = client;
         this.#attempt = 0;

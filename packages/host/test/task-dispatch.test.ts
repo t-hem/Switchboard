@@ -352,3 +352,42 @@ test("execution view v2: open, complete with evidence, error with cause, unknown
     assert.equal(store.lookup("app", lost.id)!.execution.status, "unknown", "a lost reply is never a closure");
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a sandboxed task goes only to a worker that lists the profile, and a failed sandbox fails the task", async () => {
+  const { parseLaunchRequest } = await import("../src/tasks/launch-request.js");
+  const { SessionError } = await import("../src/sessions.js");
+  assert.equal(parseLaunchRequest({ harness: "pi", sandbox: "no spaces" }), undefined);
+  const agents = [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }];
+  for (const [sandboxes, mode] of [[undefined, "none"], [["other"], "none"], [["box"], "refused"], [["box"], "fails"]] as const) {
+    const store = new TaskStore(":memory:");
+    let sent: Record<string, unknown> | undefined;
+    let session: Record<string, unknown> | undefined;
+    try {
+      const task = store.accept("app", parseLaunchRequest({ harness: "pi", prompt: "x", sandbox: "box" })!);
+      const worker = store.dispatcher(config, async (target, route, body) => {
+        if (target.url === "http://alpha") throw Error("offline");
+        if (route === "/health") return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux", agents, ...(sandboxes && { sandboxes }) };
+        if (route === "/sessions" && body) {
+          sent = body as Record<string, unknown>;
+          if (mode === "refused") throw new SessionError("Host returned HTTP 400: No sandbox: x", 400);
+          return session = { id: "p", status: "running", idempotencyKey: sent.idempotencyKey };
+        }
+        if (route.endsWith("/deliveries")) return { state: "queued", reason: null };
+        return session ? [session] : [];
+      });
+      await worker.launch(task.id);
+      if (mode === "none") {
+        assert.equal(sent, undefined, "never sent without its sandbox");
+        assert.match(String(store.lookup("app", task.id)!.events.at(-1)?.kind), /in the sandbox box/);
+      } else assert.equal(sent!.sandbox, "box");
+      if (mode === "fails") Object.assign(session!, { status: "exited", exitCode: 1, failure: "No model: sign in" });
+      await worker.tick();
+      const seen = store.lookup("app", task.id)!;
+      assert.equal(seen.status, "failed");
+      assert.equal(seen.execution.status, "error");
+      const error = seen.execution.error as unknown as { code: string; message: string };
+      if (mode === "refused") assert.match(error.message, /No sandbox: x/);
+      if (mode === "fails") assert.deepEqual(error, { code: "sandbox_failed", message: "No model: sign in" });
+    } finally { store.close(); }
+  }
+});

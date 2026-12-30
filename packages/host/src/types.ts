@@ -40,6 +40,10 @@ export type Session = {
    * so a restarted daemon reconnects to the binding of a PTY that kept running.
    */
   bridge?: { adapter: string; socket: string; stateDir: string; generation: number };
+  /** A task run in a sandbox (host.json sandboxes). `runDir` holds its sockets; the task can write in it. */
+  sandbox?: { profile: string; runDir: string };
+  /** Why the session ended before its harness could work, when the sandbox supervisor said so. */
+  failure?: string;
   /**
    * An approval or question the harness is holding open for the operator, as its adapter
    * reported it. Attached per response from the session's binding; never persisted.
@@ -109,6 +113,8 @@ export type HostConfig = {
   taskLaunch?: import("./tasks/routing.js").TaskLaunch;
   taskGate?: import("./tasks/gate.js").GatePolicy;
   taskApplications?: Record<string, string>;
+  /** Sandboxes a task launch may ask for by name. Machine-local, because it is all paths. */
+  sandboxes?: Record<string, import("./sandbox/profile.js").SandboxProfile>;
   port: number;
   token: string;
   hostLabel: string;
@@ -131,6 +137,8 @@ export type HostConfig = {
 export type HealthResponse = {
   /** This worker takes bridge-v1 task launches (host.json bridge.tasks). */
   bridgeTasks?: boolean;
+  /** The sandbox profiles this worker has. A task that asks for one goes nowhere else. */
+  sandboxes?: string[];
   /** Present when the Bridge is enabled on this host. */
   bridge?: { adapters: { id: string; revision: number; executables: string[] }[] };
   taskMcpVersion?:number;

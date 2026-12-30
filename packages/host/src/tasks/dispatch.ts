@@ -6,7 +6,7 @@ import type { TaskRequest } from "./intake.js";
 import { initialPrompt } from "./prompt.js";
 import { optionsFor, type Destination, type LaunchOption, type TaskLaunch } from "./routing.js";
 
-type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string; exitCode?: unknown; stall?: unknown};
+type SessionInfo = {id: string; idempotencyKey: string; status: "running" | "exited"; recovery?: string; exitCode?: unknown; stall?: unknown; failure?: unknown};
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -20,8 +20,10 @@ const TASK_CAPABILITIES = ["launch", "deliver", "mcp"];
 const harnessOf = (adapter: string) => adapter === "claude-code" ? "claude" : adapter;
 
 /** The worker takes Bridge task launches for this agent, and for the requested harness if any. */
-function canLaunch(health: unknown, option: LaunchOption, harness?: string, tools?: string[]) {
+function canLaunch(health: unknown, option: LaunchOption, harness?: string, tools?: string[], sandbox?: string) {
   if (!record(health) || health.sessionBackend !== "tmux" || health.taskMcpVersion !== 1 || health.bridgeTasks !== true || !Array.isArray(health.agents)) return false;
+  // A worker that does not list the profile, or is too old to know of them, would run the task open.
+  if (sandbox !== undefined && !(Array.isArray(health.sandboxes) && health.sandboxes.includes(sandbox))) return false;
   return health.agents.some(a => record(a) && a.name === option.agent && a.available === true && record(a.bridge)
     && a.bridge.installed === true && Array.isArray(a.bridge.capabilities)
     && TASK_CAPABILITIES.every(c => (a.bridge as { capabilities: unknown[] }).capabilities.includes(c))
@@ -36,7 +38,8 @@ async function hostRequest(target: Destination, route: string, body?: unknown, m
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000), redirect: "error",
   });
   if (!response.ok) {
-    const message = "Host returned HTTP " + response.status;
+    const said = await response.json().catch(() => null) as unknown;
+    const message = "Host returned HTTP " + response.status + (record(said) && typeof said.error === "string" ? ": " + said.error.slice(0, 300) : "");
     if (body && [400, 401, 403, 409].includes(response.status)) {
       // The Switchboard session route rejects auth, backend and launch inputs before spawn.
       throw new SessionError(message, response.status);
@@ -116,6 +119,13 @@ export class TaskDispatcher {
       const status = session.recovery ? "reconciling" : session.status === "running" ? "running" : "awaiting_result";
       if (status === "awaiting_result") this.closed(task, key, typeof session.exitCode === "number" ? session.exitCode : null);
       if (status === "awaiting_result") this.db.prepare("UPDATE launch_slots SET expires=0 WHERE task=?").run(task);
+      if (status === "awaiting_result" && typeof session.failure === "string") {
+        // The sandbox never started or lost its model: nobody is left to report a result.
+        const message = session.failure.slice(0, 500);
+        this.db.prepare("UPDATE task_attempts SET error=? WHERE id=? AND error IS NULL").run(JSON.stringify({ code: "sandbox_failed", message }), key);
+        if (this.db.prepare("UPDATE tasks SET status='failed' WHERE id=? AND status IN ('launching','running','reconciling')").run(task).changes) this.event(task, "Sandbox failed: " + message);
+        return;
+      }
       if (!this.db.prepare("UPDATE tasks SET status=? WHERE id=? AND status IN ('launching','running','reconciling') AND status<>?").run(status, task, status).changes) return;
       this.event(task, status === "awaiting_result" ? "Session exited; awaiting explicit result" : "Session " + status);
     });
@@ -228,8 +238,8 @@ export class TaskDispatcher {
       const delivery: Binding["delivery"] = "bridge-v1";
       try {
         const health = await this.call(target, "/health");
-        if (!canLaunch(health, option, launch?.harness, launch?.tools)) {
-          reason = "No worker offers Bridge task launches for this profile"; continue;
+        if (!canLaunch(health, option, launch?.harness, launch?.tools, launch?.sandbox)) {
+          reason = launch?.sandbox ? "No worker offers this harness in the sandbox " + launch.sandbox : "No worker offers Bridge task launches for this profile"; continue;
         }
       } catch { reason = "Configured launch host unavailable"; continue; }
       if (this.stopped) { this.rejectLaunch(task,"Launch worker stopping"); return; }
@@ -247,7 +257,7 @@ export class TaskDispatcher {
       if (prompt) this.db.prepare(`INSERT INTO deliveries(id,task,attempt,session,caller,retry_key,content,mode,interrupt,state,created)
         VALUES(?,?,?,'',?,'initial-prompt',?,'immediate',0,'queued',?)`).run(randomUUID().replace(/-/g,""),task,key,String(row.source),prompt,Date.now());
       try {
-        const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding,
+        const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding, ...(launch?.sandbox !== undefined && { sandbox: launch.sandbox }),
           requiredBackend: "tmux", extraArgs: option.args ?? [], label: launch?.label, idempotencyKey: key });
         this.observe(task, key, session);
       } catch (error) {

@@ -212,6 +212,9 @@ Set `SWITCHBOARD_DIR` to point somewhere else.
 The token is per-host and is never transmitted to another host or included in any
 sync payload.
 
+`sandboxes` (optional) defines the sandboxes a task launch may ask for; see
+[Run a task in a sandbox](GENERIC-TASK-INTAKE.md#run-a-task-in-a-sandbox).
+
 `pathPrepend` (directories put in front of `PATH`) and `env` (extra environment
 variables) define the environment agents are both **probed** and **spawned** with, so
 availability can never disagree with what actually launches. They live here, not in
