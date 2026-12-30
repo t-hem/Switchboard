@@ -88,6 +88,8 @@ type SessionRuntime = {
   subscribers: Set<Subscriber>;
   /** Resolved when the pty actually exits, so termination can be awaited. */
   exitWaiters: Set<() => void>;
+  /** Someone asked for this session to end, so its exit is expected whatever the code. */
+  stopRequested?: boolean;
   /** Last scrollback scan, reused until new output or a new terminal title makes it stale. */
   display: { at: number; title: string | undefined; fields: DisplayFields } | null;
   /** The owner connection to this PTY's Bridge binding, for sessions launched through the Bridge. */
@@ -779,7 +781,7 @@ export class SessionManager {
       }
       for (const waiter of runtime.exitWaiters) waiter();
       runtime.exitWaiters.clear();
-      console.log(`[session ${id}] ${session.agent} exited with code ${exitCode}`);
+      console.log(`[session ${id}] ${session.agent} ${runtime.stopRequested ? "stopped on request" : "exited"} with code ${exitCode}`);
     });
 
   }
@@ -854,6 +856,7 @@ export class SessionManager {
 
   async #terminate(runtime: SessionRuntime): Promise<void> {
     const id = runtime.session.id;
+    runtime.stopRequested = true;
     try {
       this.#signal(runtime, false);
     } catch (err: unknown) {
