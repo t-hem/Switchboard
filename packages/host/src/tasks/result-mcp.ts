@@ -29,7 +29,8 @@ export type Binding = {
 export const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 export const resultTool = {
   name: "report_result",
-  description: "Report this task's final findings and artifact references to its requesting application.",
+  description: "Report this task's final findings and artifact references to its requesting application. "
+    + "If the call fails because Switchboard can't be reached, it is probably restarting: wait 15 seconds and call again with the same findings, up to 10 times. Repeating the same report is safe.",
   inputSchema: {
     type: "object",
     required: ["findings"],
