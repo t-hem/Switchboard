@@ -24,6 +24,8 @@ export type SandboxProfile = {
    * or one line saying why it cannot start.
    */
   helper: string[];
+  /** Memory for the whole session, files in its /tmp and home included. At the limit the kernel ends processes in it. */
+  memoryGB: number;
 };
 
 export type SandboxSpec = {
@@ -39,6 +41,9 @@ const NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 export const SANDBOX_ADAPTERS = ["vibe"];
 /** Fixed inside: the sandbox has its own loopback, so they never meet the host's ports. */
 export const MODEL_PORT = 3128, MCP_PORT = 3129;
+const DEFAULT_MEMORY_GB = 8;
+/** Processes and threads: far above a test suite, far below what a fork bomb needs. */
+export const SANDBOX_TASKS = 4096;
 const BWRAP = "/usr/bin/bwrap";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -57,9 +62,9 @@ export function parseSandboxes(raw: unknown): Record<string, SandboxProfile> {
   for (const [name, p] of Object.entries(raw)) {
     const fail = (why: string): never => { throw new Error(`sandboxes.${name}: ${why}`); };
     if (!NAME.test(name) || !isRecord(p)) return fail("expected a name and an object");
-    const unknown = Object.keys(p).find((k) => !["sources", "cwdRoots", "read", "files", "env", "helper"].includes(k));
+    const unknown = Object.keys(p).find((k) => !["sources", "cwdRoots", "read", "files", "env", "helper", "memoryGB"].includes(k));
     if (unknown) return fail(`unknown setting ${unknown}`);
-    const { sources, cwdRoots, read = [], files = {}, env = {}, helper } = p;
+    const { sources, cwdRoots, read = [], files = {}, env = {}, helper, memoryGB = DEFAULT_MEMORY_GB } = p;
     if (!strings(sources) || !sources.length) return fail("sources must list intake sources");
     if (!strings(cwdRoots) || !cwdRoots.length || !cwdRoots.every((r) => path.isAbsolute(r) && !tooWide(r))) return fail("cwdRoots must list absolute folders below the home folder");
     if (!strings(read) || !read.every((r) => path.isAbsolute(r) && !tooWide(r))) return fail("read must list absolute paths, none of which holds the home folder or /run");
@@ -68,7 +73,8 @@ export function parseSandboxes(raw: unknown): Record<string, SandboxProfile> {
     if (!stringMap(env) || !Object.keys(env).every((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))) return fail("env must map variable names to strings");
     if (!strings(helper) || !path.isAbsolute(helper[0] ?? "") || !helper.includes("{private}") || !helper.includes("{shared}"))
       return fail("helper must be an absolute command with {private} and {shared}");
-    out[name] = { sources, cwdRoots, read, files, env, helper };
+    if (typeof memoryGB !== "number" || !Number.isInteger(memoryGB) || memoryGB < 1) return fail("memoryGB must be a whole number");
+    out[name] = { sources, cwdRoots, read, files, env, helper, memoryGB };
   }
   return out;
 }

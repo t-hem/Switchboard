@@ -17,7 +17,7 @@ import { SavedSessions, type SavedSession } from "./saved-sessions.js";
 import { ConversationTitles, conversationKey, observerDir, titleHarness } from "./titles.js";
 import type { AttentionRequest, HostConfig, Session } from "./types.js";
 import { bundledAdapterRoot, type BridgeAdapters } from "./bridge/adapters.js";
-import { MCP_PORT, SANDBOX_ADAPTERS, checkSandbox, makeRunDir, openOwnSocket, sandboxCwd, sandboxSpec, supervisorArgv, type SandboxProfile } from "./sandbox/profile.js";
+import { MCP_PORT, SANDBOX_ADAPTERS, SANDBOX_TASKS, checkSandbox, makeRunDir, openOwnSocket, sandboxCwd, sandboxSpec, supervisorArgv, type SandboxProfile } from "./sandbox/profile.js";
 import { BridgeOwner, type BridgeState } from "./bridge/owner.js";
 import { cleanup as bridgeCleanup, prepare as bridgePrepare, type InstalledAdapter } from "harness-bridge/host";
 import { BridgeRequestError } from "harness-bridge";
@@ -540,7 +540,8 @@ export class SessionManager {
     if (plan.cleanup && Object.keys(plan.cleanup).length > 0) fs.writeFileSync(cleanupFile(stateDir), JSON.stringify(plan.cleanup), { mode: 0o600 });
     let child: SessionHandle;
     try {
-      child = this.backend.create({ session, executable: argv[0]!, args: argv.slice(1), env, ...(task && { mcpToken: task.token }) });
+      child = this.backend.create({ session, executable: argv[0]!, args: argv.slice(1), env, ...(task && { mcpToken: task.token }),
+        ...(profile && { limits: { memoryGB: profile.memoryGB, tasks: SANDBOX_TASKS } }) });
     } catch (err) {
       this.#bridgeCleanups.delete(id);
       fs.rmSync(stateDir, { recursive: true, force: true });

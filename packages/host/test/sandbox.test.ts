@@ -67,11 +67,11 @@ process.on("SIGTERM", () => { require("fs").writeFileSync(${JSON.stringify(path.
 `);
 
 function manager(mode = "serve", over: Record<string, unknown> = {}) {
-  const starts: { args: string[] }[] = [];
+  const starts: { args: string[]; limits?: unknown }[] = [];
   const backend: SessionBackend = {
     name: "tmux", persistent: true,
     create(r) {
-      starts.push({ args: [r.executable, ...r.args] });
+      starts.push({ args: [r.executable, ...r.args], limits: r.limits });
       const child = spawn(r.executable, r.args, { cwd: r.session.cwd, stdio: ["pipe", "pipe", "inherit"], env: { ...r.env, SWITCHBOARD_MCP_TOKEN: r.mcpToken!, SWITCHBOARD_MCP_AUTHORIZATION: "Bearer " + r.mcpToken } });
       const handle: SessionHandle = { pid: child.pid!, onData: (cb) => child.stdout!.on("data", cb), onExit: (cb) => child.on("exit", (code) => cb(code)),
         write: () => undefined, resize: () => undefined, signal: (force) => child.kill(force ? "SIGKILL" : "SIGTERM"), disconnect: () => undefined };
@@ -140,6 +140,7 @@ test("a sandboxed harness reaches its folder, its MCP endpoint and the model hel
     assert.equal((r.get as number[])[0], 405);
     for (const k of ["sessions", "other", "dots", "query"]) assert.equal((r[k] as number[])[0], 403, k);
     assert.deepEqual(seen, Array(2).fill({ url: "/task-mcp/switchboard", auth: "Bearer " + "k".repeat(43) }), "the task's own token, whatever the harness sends");
+    assert.deepEqual(starts[0]!.limits, { memoryGB: 8, tasks: 4096 });
     assert.equal(r.sudo, "no");
     assert.equal(r.userns, "no");
     assert.ok(!starts[0]!.args.join(" ").includes("k".repeat(43)));
@@ -228,6 +229,6 @@ test("sandbox profiles are checked when host.json is read", () => {
   assert.deepEqual(Object.keys(parseSandboxes({ a: ok })), ["a"]);
   assert.deepEqual(Object.keys(parseSandboxes(undefined)), []);
   for (const bad of [{ ...ok, sources: [] }, { ...ok, cwdRoots: ["rel"] }, { ...ok, cwdRoots: [os.homedir()] }, { ...ok, read: ["/"] }, { ...ok, read: [path.dirname(os.homedir())] }, { ...ok, read: ["/run/user/1000"] },
-    { ...ok, files: { "../x": "/a" } }, { ...ok, helper: ["h", "{private}", "{shared}"] }, { ...ok, helper: ["/bin/h"] }, { ...ok, extra: 1 }])
+    { ...ok, files: { "../x": "/a" } }, { ...ok, helper: ["h", "{private}", "{shared}"] }, { ...ok, helper: ["/bin/h"] }, { ...ok, extra: 1 }, { ...ok, memoryGB: 0 }, { ...ok, memoryGB: "8G" }])
     assert.throws(() => parseSandboxes({ a: bad }), /sandboxes\.a/);
 });

@@ -174,7 +174,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     } catch (err) { console.log(`[tmux] recovery pending: ${errorText(err)}`); }
   }
 
-  create({ session, executable, args, env, mcpToken }: SpawnRequest): SessionHandle {
+  create({ session, executable, args, env, mcpToken, limits }: SpawnRequest): SessionHandle {
     this.#owner();
     session.backend = "tmux";
     const target = `sw-${this.#config.ownerId}-${session.id}`;
@@ -196,7 +196,8 @@ export class LinuxTmuxBackend implements SessionBackend {
         "-c", session.cwd,
         "/usr/bin/systemd-run", "--user", "--scope", "--quiet", `--unit=${entry.scope}`,
         `--description=switchboard:${entry.ownerId}:${session.id}`,
-        "--property=KillMode=control-group", "--property=TimeoutStopSec=3", "--",
+        "--property=KillMode=control-group", "--property=TimeoutStopSec=3",
+        ...(limits ? [`--property=MemoryMax=${limits.memoryGB}G`, "--property=MemorySwapMax=0", `--property=TasksMax=${limits.tasks}`] : []), "--",
         "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
         "TERM=xterm-256color", "/bin/sh", "-c",
         startScript === undefined
