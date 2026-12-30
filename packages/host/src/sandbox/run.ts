@@ -5,6 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
@@ -71,6 +72,7 @@ function startHelper(): Promise<void> {
 /** Of Switchboard's API, only POST /task-mcp/NAME for this task's servers. */
 function serveMcp(): Promise<void> {
   const origin = new URL(spec.mcp.origin);
+  const secure = origin.protocol === "https:";
   const paths = new Set(spec.mcp.names.map((n) => `/task-mcp/${n}`));
   const server = http.createServer((req, res) => {
     const refuse = (status: number): void => { res.writeHead(status, { "content-length": 0, connection: "close" }).end(); };
@@ -86,7 +88,7 @@ function serveMcp(): Promise<void> {
     req.on("end", () => {
       if (res.headersSent) return;
       const body = Buffer.concat(chunks);
-      const up = http.request({ host: origin.hostname, port: origin.port || 80, path: req.url, method: "POST", timeout: 60_000,
+      const up = (secure ? https : http).request({ host: origin.hostname, port: origin.port || (secure ? 443 : 80), path: req.url, method: "POST", timeout: 60_000,
         headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization, "content-length": body.length } }, (answer) => {
         res.writeHead(answer.statusCode ?? 502, { "content-type": answer.headers["content-type"] ?? "application/json" });
         answer.pipe(res);

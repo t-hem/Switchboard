@@ -91,7 +91,7 @@ export class TaskDispatcher {
     });
   }
 
-  private claim(task: string, option: LaunchOption, origin: string, delivery?:string) {
+  private claim(task: string, option: LaunchOption, origin: string, delivery?:string, first?: { source: string; prompt: string }) {
     return this.transaction(() => {
       const now = Date.now();
       const changed = this.db.prepare(`UPDATE tasks SET status='launching' WHERE id=? AND status='ready'
@@ -106,6 +106,10 @@ export class TaskDispatcher {
       this.event(task, "Launching " + option.agent + " on " + option.host);
       const token=randomBytes(32).toString("base64url");
       this.db.prepare("INSERT INTO attempt_tokens VALUES(?,?)").run(key,digest(token));
+      // The session receives its prompt as its first delivery: confirmed by a receipt, and never part
+      // of an argv or the tmux protocol. In the claim's transaction, so no attempt exists without it.
+      if (first) this.db.prepare(`INSERT INTO deliveries(id,task,attempt,session,caller,retry_key,content,mode,interrupt,state,created)
+        VALUES(?,?,?,'',?,'initial-prompt',?,'immediate',0,'queued',?)`).run(randomUUID().replace(/-/g,""),task,key,first.source,first.prompt,now);
       return {key,token};
     });
   }
@@ -243,7 +247,8 @@ export class TaskDispatcher {
         }
       } catch { reason = "Configured launch host unavailable"; continue; }
       if (this.stopped) { this.rejectLaunch(task,"Launch worker stopping"); return; }
-      const claim = this.claim(task, option, target.url, delivery);
+      const prompt = launch ? (request.instructions || undefined) : initialPrompt(request);
+      const claim = this.claim(task, option, target.url, delivery, prompt ? { source: String(row.source), prompt } : undefined);
       if (!claim) {
         this.expire();
         break;
@@ -251,11 +256,6 @@ export class TaskDispatcher {
       const {key,token}=claim;
       const tools = launch?.tools && [...new Set([...launch.tools, ...sharedTools(this.config.applications[String(row.source)]?.integrations).map(t => t.name)])];
       const binding:Binding={token,delivery,model:launch?.model,tools,servers:["switchboard",...(launch?.mcpServers??[]).map(s=>s.name)].map(name=>({name,url:origin+"/task-mcp/"+name}))};
-      const prompt = launch ? (request.instructions || undefined) : initialPrompt(request);
-      // A Bridge session receives its prompt as its first delivery: confirmed by a receipt, and
-      // never part of an argv or the tmux protocol.
-      if (prompt) this.db.prepare(`INSERT INTO deliveries(id,task,attempt,session,caller,retry_key,content,mode,interrupt,state,created)
-        VALUES(?,?,?,'',?,'initial-prompt',?,'immediate',0,'queued',?)`).run(randomUUID().replace(/-/g,""),task,key,String(row.source),prompt,Date.now());
       try {
         const session = await this.call(target, "/sessions", { managed:{source:String(row.source),taskId:task,kind:option.kind??"temporary"}, agent: option.agent, cwd: launch?.cwd ?? option.cwd, managedRoot: option.cwd, taskMcp:binding, ...(launch?.sandbox !== undefined && { sandbox: launch.sandbox }),
           requiredBackend: "tmux", extraArgs: option.args ?? [], label: launch?.label, idempotencyKey: key });

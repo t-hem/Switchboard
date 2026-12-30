@@ -391,3 +391,24 @@ test("a sandboxed task goes only to a worker that lists the profile, and a faile
     } finally { store.close(); }
   }
 });
+
+test("an attempt never exists without its prompt: both are stored in one step, before the launch", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "t4-prompt-"));
+  const file = path.join(dir, "tasks.sqlite");
+  const store = new TaskStore(file, undefined, { ...defaultPolicy, cooldownMs: 0 });
+  const other = new DatabaseSync(file);
+  const count = (table: string) => Number(other.prepare(`SELECT count(*) n FROM ${table}`).get()!.n);
+  try {
+    // Without room for the prompt the claim itself must fail and leave nothing behind.
+    other.exec("CREATE TRIGGER refuse BEFORE INSERT ON deliveries BEGIN SELECT RAISE(ABORT,'no prompt'); END");
+    const task = store.accept("app", { version: 1, instructions: "demo" });
+    let creates = 0;
+    const worker = store.dispatcher(config, async (_target: { url: string }, route: string) => {
+      if (route === "/health") return { taskMcpVersion: 1, bridgeTasks: true, sessionBackend: "tmux", agents: [{ name: "pi", available: true, bridge: { adapter: "pi", installed: true, capabilities: ["launch", "deliver", "mcp"] } }] };
+      creates++;
+      return [];
+    });
+    await assert.rejects(worker.launch(task.id), /no prompt/);
+    assert.deepEqual([count("task_attempts"), count("deliveries"), creates], [0, 0, 0]);
+  } finally { other.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
+});

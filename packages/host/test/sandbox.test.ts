@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -66,6 +67,8 @@ if (mode === "die") setTimeout(() => process.exit(3), 700);
 process.on("SIGTERM", () => { require("fs").writeFileSync(${JSON.stringify(path.join(root, "outside", "helper-stopped"))}, "1"); process.exit(0); });
 `);
 
+/** Added to the environment of the daemon, so also of the supervisor. */
+let hostEnv: Record<string, string> = {};
 function manager(mode = "serve", over: Record<string, unknown> = {}) {
   const starts: { args: string[]; limits?: unknown }[] = [];
   const backend: SessionBackend = {
@@ -81,7 +84,7 @@ function manager(mode = "serve", over: Record<string, unknown> = {}) {
   const sandboxes = parseSandboxes({ box: { sources: ["reviews"], cwdRoots: [path.join(root, "work")], read: [path.join(root, "bin")],
     files: { ".vibe/config.toml": path.join(root, "config.toml") }, env: { EXTRA: "{shared}/ca.pem", PATH: "/opt/tools:{path}" }, helper: [process.execPath, helper, "{private}", "{shared}", mode], ...over } });
   fs.writeFileSync(path.join(root, "config.toml"), "theme = 1\n");
-  const env = { PATH: process.env.PATH!, HOME: os.homedir(), OPENROUTER_API_KEY: "host-secret", SSH_AUTH_SOCK: "/x", XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR! };
+  const env = { PATH: process.env.PATH!, HOME: os.homedir(), OPENROUTER_API_KEY: "host-secret", SSH_AUTH_SOCK: "/x", XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR!, ...hostEnv };
   const registry = { resolved: () => ({ args: [] }), executablePath: () => harness, env, config: { agents: {} } };
   const sessions = new SessionManager({ port: 1, token: "t", hostLabel: "test", scrollbackBytes: 4096, workspaceRoots: [], sandboxes, bridge: { enabled: true, tasks: true } } as never,
     registry as never, { add: () => undefined, remove: () => undefined } as never, backend);
@@ -146,6 +149,27 @@ test("a sandboxed harness reaches its folder, its MCP endpoint and the model hel
     assert.equal(r.userns, "no");
     assert.ok(!starts[0]!.args.join(" ").includes("k".repeat(43)));
   } finally { api.close(); await sessions.kill(s.id); }
+});
+
+test("the MCP endpoint is reached over TLS when the intake's address is https, and only with a valid certificate", live, async () => {
+  const key = path.join(root, "key.pem"), cert = path.join(root, "cert.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+    "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert], { stdio: "ignore" });
+  const seen: unknown[] = [];
+  const api = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => { seen.push(req.headers.authorization); req.resume().on("end", () => res.end("tls")); });
+  await new Promise<void>((r) => api.listen(0, "localhost", () => r()));
+  const origin = `https://localhost:${(api.address() as net.AddressInfo).port}`;
+  harnessRuns("return { mcp: await ask(mcp) };");
+  try {
+    for (const trusted of [true, false]) {
+      hostEnv = trusted ? { NODE_EXTRA_CA_CERTS: cert } : {};
+      fs.rmSync(out, { force: true });
+      const { sessions, launch } = manager();
+      const s = await launch(origin);
+      try { assert.deepEqual((await result()).mcp, trusted ? [200, "tls"] : [502, ""]); } finally { await sessions.kill(s.id); }
+    }
+    assert.deepEqual(seen, ["Bearer " + "k".repeat(43)], "the token goes only to the server whose certificate is valid");
+  } finally { hostEnv = {}; api.close(); }
 });
 
 test("a requested close lets the harness clean up, then stops the helper and removes the run folder", live, async () => {
