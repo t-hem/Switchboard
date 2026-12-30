@@ -20,7 +20,7 @@ export class SessionDeliveryError extends Error {
 }
 
 /** As long as the largest task request (tasks/intake.ts): a task's prompt arrives as a delivery. */
-const MAX_CONTENT = 65536;
+export const MAX_CONTENT = 65536;
 
 /** The body of POST /sessions/:id/deliveries, validated. */
 export function parseDelivery(body: unknown): { content: string; idempotencyKey: string; mode: SessionReceipt["mode"]; interrupt?: boolean } {

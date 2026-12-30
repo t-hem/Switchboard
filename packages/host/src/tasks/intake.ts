@@ -1,3 +1,4 @@
+import { MAX_CONTENT } from "../session-delivery.js";
 import type {Deliveries} from "./deliveries.js";
 import type {TaskLaunch} from "./routing.js";
 import { object, parseLaunchRequest, validExternalId, type LaunchRequest } from "./launch-request.js";
@@ -71,6 +72,8 @@ export async function submission(req: FastifyRequest, reply: FastifyReply, store
     if (normalized) request = {...rest, instructions:normalized.instructions, launch:normalized.launch};
   } else request = parseLaunchRequest({...rest,harness,model});
   if (!request) return reply.code(400).send({error:"Invalid task envelope: check field names, types and values"});
+  // POST /sessions takes larger bodies than POST /tasks: refuse here what the session would refuse later.
+  if (request.instructions.length > MAX_CONTENT) return reply.code(400).send({error:`The prompt is longer than ${MAX_CONTENT} characters`});
   try {
     const result = store.accept(source,request);
     if (!result.created) return reply.code(409).send({error:"Duplicate task",detail:result.detail});

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
-import { registerTaskIntake } from "../src/tasks/intake.js";
+import { MAX_CONTENT } from "../src/session-delivery.js";
+import { registerTaskIntake, submission } from "../src/tasks/intake.js";
 
 test("intake always checks its key and reports missing launch fields", async t => {
   const app = Fastify();
@@ -26,4 +27,22 @@ test("intake always checks its key and reports missing launch fields", async t =
   for(const [source,status] of [["new-app",200],["other",404]] as const){
     assert.equal((await app.inject({url:"/tasks/new-app",headers:{authorization:"Bearer shared","x-switchboard-source":source}})).statusCode,status);
   }
+});
+
+test("a prompt no session would take is refused at intake, also on the route with the larger body limit", async t => {
+  const app = Fastify();
+  t.after(() => app.close());
+  let accepted = 0;
+  app.post("/sessions", async (req, reply) => submission(req, reply, {
+    accept() { accepted++; return {id:"t",created:true}; },
+    async finishLaunch() { return {status:201,body:{id:"t"}}; },
+    lookup() { return null; },
+  }));
+  const post = (fields: Record<string, unknown>) => app.inject({method:"POST",url:"/sessions",payload:{source:"app",harness:"pi",model:"m",...fields}});
+  const long = await post({prompt:"x".repeat(MAX_CONTENT + 1)});
+  assert.equal(long.statusCode, 400);
+  assert.match(long.json().error, /longer than 65536/);
+  assert.equal((await post({version:1,instructions:"x".repeat(MAX_CONTENT)})).statusCode, 400, "with its context the prompt is longer");
+  assert.equal(accepted, 0);
+  assert.equal((await post({prompt:"x".repeat(MAX_CONTENT)})).statusCode, 201);
 });
