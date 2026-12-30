@@ -79,7 +79,7 @@ function manager(mode = "serve", over: Record<string, unknown> = {}) {
     },
   };
   const sandboxes = parseSandboxes({ box: { sources: ["reviews"], cwdRoots: [path.join(root, "work")], read: [path.join(root, "bin")],
-    files: { ".vibe/config.toml": path.join(root, "config.toml") }, env: { EXTRA: "{shared}/ca.pem" }, helper: [process.execPath, helper, "{private}", "{shared}", mode], ...over } });
+    files: { ".vibe/config.toml": path.join(root, "config.toml") }, env: { EXTRA: "{shared}/ca.pem", PATH: "/opt/tools:{path}" }, helper: [process.execPath, helper, "{private}", "{shared}", mode], ...over } });
   fs.writeFileSync(path.join(root, "config.toml"), "theme = 1\n");
   const env = { PATH: process.env.PATH!, HOME: os.homedir(), OPENROUTER_API_KEY: "host-secret", SSH_AUTH_SOCK: "/x", XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR! };
   const registry = { resolved: () => ({ args: [] }), executablePath: () => harness, env, config: { agents: {} } };
@@ -107,7 +107,7 @@ test("a sandboxed harness reaches its folder, its MCP endpoint and the model hel
   harnessRuns(`
     const base = new URL(mcp).origin, run = path.dirname(path.dirname(binding));
     return {
-      env: Object.keys(process.env), extra: process.env.EXTRA === run + "/model/ca.pem", home: fs.readdirSync(os.homedir()), config: fs.readFileSync(os.homedir() + "/.vibe/config.toml", "utf8"),
+      path: process.env.PATH, env: Object.keys(process.env), extra: process.env.EXTRA === run + "/model/ca.pem", home: fs.readdirSync(os.homedir()), config: fs.readFileSync(os.homedir() + "/.vibe/config.toml", "utf8"),
       configWrite: attempt(() => fs.writeFileSync(os.homedir() + "/.vibe/config.toml", "mine")),
       outside: attempt(() => fs.readdirSync(${JSON.stringify(outside)})), state: attempt(() => fs.readdirSync(${JSON.stringify(process.env.SWITCHBOARD_DIR)})),
       usr: attempt(() => fs.writeFileSync("/usr/x", "")), bin: attempt(() => fs.writeFileSync(process.argv[1], "")), shared: attempt(() => fs.writeFileSync(run + "/model/x", "")),
@@ -129,6 +129,7 @@ test("a sandboxed harness reaches its folder, its MCP endpoint and the model hel
     for (const name of ["FROM_PLAN", "EXTRA", "HTTPS_PROXY", "SWITCHBOARD_MCP_AUTHORIZATION"]) assert.ok(env.includes(name), name);
     assert.ok(!(r.home as string[]).includes(".ssh"));
     assert.equal(r.extra, true);
+    assert.equal(r.path, `/opt/tools:${path.dirname(process.execPath)}:/usr/local/bin:/usr/bin`);
     assert.equal(r.config, "theme = 1\n");
     assert.equal(r.configWrite, "ok");
     assert.equal(fs.readFileSync(path.join(root, "config.toml"), "utf8"), "theme = 1\n", "the harness changed only its copy");

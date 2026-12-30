@@ -109,7 +109,7 @@ A sandbox profile lives in the worker's `host.json`:
 
 - **`sources`** lists the intake sources that may use it. **`cwdRoots`** lists the folders a task's `cwd` must be inside, after links are resolved.
 - **`read`** adds read-only paths. `/usr`, parts of `/etc`, Node and Switchboard's `node_modules` are always readable. Paths that would expose the whole home folder or `/run` are refused.
-- **`files`** are copied into the private home at launch. **`env`** adds variables. The task can read both, so put no secrets in them.
+- **`files`** are copied into the private home at launch. **`env`** adds variables; in `PATH`, `{path}` stands for the default one, which has Node. The task can read both, so put no secrets in them.
 - **`helper`** is the sandbox's only way to a model. It runs outside, with your session's access. It gets a private folder and a shared one the sandbox can read, listens on `{shared}/proxy.sock` as an HTTP proxy, and prints `ready`. If it can't start, it prints one line saying why. Its stderr goes to the journal under `switchboard-sandbox`. When it stops, the task ends.
 - **`memoryGB`** (default 8) limits the whole session's memory, including files in its `/tmp` and private home. At the limit, the kernel ends processes in that session only.
 

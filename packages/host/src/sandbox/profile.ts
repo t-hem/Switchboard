@@ -16,7 +16,7 @@ export type SandboxProfile = {
   read: string[];
   /** Copied into the private home before the start: path below the home → file on this machine. */
   files: Record<string, string>;
-  /** Added to the sandbox's otherwise minimal environment, with "{shared}" replaced. Readable by the task, so never a secret. */
+  /** Added to the sandbox's otherwise minimal environment, with "{shared}" replaced, and "{path}" in PATH by the default one. Readable by the task, so never a secret. */
   env: Record<string, string>;
   /**
    * The only way out to the model. Runs outside the sandbox as `command… PRIVATE SHARED args…`
@@ -119,7 +119,7 @@ export function sandboxSpec(profile: SandboxProfile, o: {
     env: {
       ...Object.fromEntries(Object.entries(profile.env).map(([k, v]) => [k, place(v)])), ...o.planEnv,
       HOME: home, USER: os.userInfo().username, LOGNAME: os.userInfo().username, SHELL: "/bin/bash", LANG: "C.UTF-8", TERM: "xterm-256color",
-      PATH: profile.env["PATH"] ?? bins.join(":"), XDG_RUNTIME_DIR: path.join(o.runDir, "bind"),
+      PATH: (profile.env["PATH"] ?? "{path}").replaceAll("{path}", bins.join(":")), XDG_RUNTIME_DIR: path.join(o.runDir, "bind"),
       HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, all_proxy: proxy, NO_PROXY: direct, no_proxy: direct,
     },
   };
