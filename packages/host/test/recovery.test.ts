@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { RecoveryRegistry, type RecoveryEntry } from "../src/backends/registry.ts";
 import { posixOps } from "../src/platform/posix.ts";
-import { LinuxTmuxBackend } from "../src/platform/linux-tmux.ts";
+import { LinuxTmuxBackend, parseScopes } from "../src/platform/linux-tmux.ts";
 import type { HostConfig } from "../src/types.ts";
 
 const entry: RecoveryEntry = {
@@ -87,3 +87,13 @@ test("recycled owner identity is reclaimed once; interrupted reclaim fails close
   assert.throws(() => new RecoveryRegistry(dir, posixOps), /EEXIST/);
   assert.ok(fs.existsSync(path.join(lock, "owner.json")));
 }));
+
+test("one systemctl answer covers every scope; a missing scope stays distinct from an unreported one", () => {
+  const scopes=parseScopes(["Id=a.scope","LoadState=loaded","ActiveState=active","Description=switchboard:o:a=b","InvocationID=1f","",
+    "Id=b.scope","LoadState=not-found","ActiveState=inactive","Description=b.scope","InvocationID=",""].join("\n"));
+  assert.equal(scopes.size,2);
+  assert.equal(scopes.get("a.scope")?.["Description"],"switchboard:o:a=b");
+  assert.equal(scopes.get("b.scope")?.["LoadState"],"not-found");
+  assert.equal(scopes.get("c.scope"),undefined);
+  assert.equal(parseScopes("").size,0);
+});

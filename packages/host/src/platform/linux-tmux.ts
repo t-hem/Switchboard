@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import * as pty from "node-pty";
 import type { HostConfig, Session } from "../types.js";
 import type { SessionBackend, SessionHandle, SpawnRequest } from "../backends/types.js";
@@ -36,6 +37,30 @@ const command = (file: string, args: string[], label?: string): string => {
     }
   }
 };
+type ScopeProps = Record<string, string>;
+const SCOPE_QUERY = ["-p", "Id", "-p", "LoadState", "-p", "ActiveState", "-p", "Description", "-p", "InvocationID"];
+/** `systemctl show` prints one block of KEY=value lines per unit, separated by an empty line. */
+export function parseScopes(output: string): Map<string, ScopeProps> {
+  const scopes = new Map<string, ScopeProps>();
+  for (const block of output.trim().split(/\n{2,}/)) {
+    const props = Object.fromEntries(block.split("\n").map(line => { const i = line.indexOf("="); return [line.slice(0, i), line.slice(i + 1)]; }));
+    if (props["Id"]) scopes.set(props["Id"], props);
+  }
+  return scopes;
+}
+const execFileAsync = promisify(execFile);
+/** Every scope in one request, off the main thread: a systemd reload can hold the answer for half a second. */
+async function queryScopes(units: string[]): Promise<Map<string, ScopeProps>> {
+  if (units.length === 0) return new Map();
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/systemctl", ["--user", "show", ...units, ...SCOPE_QUERY],
+      { encoding: "utf8", timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
+    return parseScopes(stdout);
+  } catch (err) {
+    const failure = err as { code?: string | number };
+    throw new Error(`/usr/bin/systemctl operation failed (${failure.code ?? "unknown"}); inspect owner/service status`);
+  }
+}
 const errorText = (err: unknown): string => err instanceof Error ? err.message : String(err);
 
 // Read by /bin/sh on the target. Passing this script through systemd-run's
@@ -54,6 +79,8 @@ export class LinuxTmuxBackend implements SessionBackend {
   readonly #handles = new Map<string, TmuxHandle>();
   readonly #timer: NodeJS.Timeout | undefined;
   readonly #gateDir: string;
+  #polling = false;
+  #closed = false;
 
   constructor(config: HostConfig, dir: string, private readonly options: {
     reconcile?: boolean; attach?: boolean; sessionId?: string;
@@ -70,19 +97,13 @@ export class LinuxTmuxBackend implements SessionBackend {
     this.#registry = new RecoveryRegistry(dir, posixOps);
     for (const entry of this.#registry.list()) this.#entries.set(entry.session.id, entry);
     if (options.reconcile !== false) {
-      // The poll is synchronous by design (recovery must observe, not race).
-      // Timing it separately from its individual tmux/systemctl calls catches
-      // the case where many commands each pass the threshold but add up.
+      // One poll at a time: a slow systemd answer skips ticks instead of stacking them.
       this.#timer = setInterval(() => {
-        const startedAt = performance.now();
-        try {
-          this.#poll();
-        } finally {
-          const ms = performance.now() - startedAt;
-          if (ms >= SLOW_POLL_MS) {
-            console.log(`[lag] reconciliation poll took ${Math.round(ms)}ms (${this.#entries.size} sessions) — input waits behind it`);
-          }
-        }
+        if (this.#polling) return;
+        this.#polling = true;
+        void this.#poll()
+          .catch((err: unknown) => console.log(`[tmux] reconciliation failed: ${errorText(err)}`))
+          .finally(() => { this.#polling = false; });
       }, 1000);
       this.#timer.unref();
     }
@@ -236,9 +257,10 @@ export class LinuxTmuxBackend implements SessionBackend {
     try { this.#owner(); this.#tag(entry); }
     catch { /* durable registry remains authoritative while owner is unavailable */ }
   }
-  #scope(entry: RecoveryEntry): { active: boolean; exists: boolean } {
-    const output = command("/usr/bin/systemctl", ["--user", "show", entry.scope, "-p", "LoadState", "-p", "ActiveState", "-p", "Description", "-p", "InvocationID"]);
-    const props = Object.fromEntries(output.split("\n").map(line => { const i = line.indexOf("="); return [line.slice(0, i), line.slice(i + 1)]; }));
+  /** Checks the scope's identity. Without `known` it asks systemd now, as every control operation must. */
+  #scope(entry: RecoveryEntry, known?: ScopeProps): { active: boolean; exists: boolean } {
+    const props = known ?? parseScopes(command("/usr/bin/systemctl", ["--user", "show", entry.scope, ...SCOPE_QUERY])).get(entry.scope);
+    if (!props) throw new Error("systemd did not report the workload scope");
     if (props["LoadState"] === "not-found") return { active: false, exists: false };
     if (props["Description"] !== `switchboard:${entry.ownerId}:${entry.session.id}`) throw new Error("Session scope identity mismatch");
     const identity = props["InvocationID"];
@@ -272,18 +294,42 @@ export class LinuxTmuxBackend implements SessionBackend {
     entry.phase = "terminating";
     this.#persist(entry);
   }
-  #poll(): void {
-    let panes: Pane[];
-    try { panes = this.#panes(); }
-    catch (err) {
-      for (const entry of this.#entries.values()) {
-        entry.session.recovery = `Owner unavailable: ${errorText(err)}`;
-        this.#handles.get(entry.session.id)?.detach();
+  /**
+   * Panes first, then scopes: a scope answer is never older than the pane list it is judged with.
+   * Only waiting for systemd is asynchronous; the decisions run in one go once both are known.
+   */
+  async #poll(): Promise<void> {
+    const { sessionId } = this.options;
+    const entries = [...this.#entries.values()].filter(entry => !sessionId || entry.session.id === sessionId);
+    const panes = this.#timed("pane list", () => {
+      try { return this.#panes(); }
+      catch (err) {
+        for (const entry of this.#entries.values()) {
+          entry.session.recovery = `Owner unavailable: ${errorText(err)}`;
+          this.#handles.get(entry.session.id)?.detach();
+        }
+        return null;
       }
-      return;
+    });
+    if (!panes) return;
+    let scopes: Map<string, ScopeProps> | Error;
+    try { scopes = await queryScopes(entries.map(entry => entry.scope)); }
+    catch (err) { scopes = err instanceof Error ? err : new Error(String(err)); }
+    if (this.#closed) return;
+    this.#timed("reconciliation", () => this.#reconcile(entries, panes, scopes));
+  }
+  #timed<T>(step: string, run: () => T): T {
+    const startedAt = performance.now();
+    try { return run(); }
+    finally {
+      const ms = performance.now() - startedAt;
+      if (ms >= SLOW_POLL_MS) console.log(`[lag] ${step} took ${Math.round(ms)}ms (${this.#entries.size} sessions) — input waits behind it`);
     }
-    for (const entry of this.#entries.values()) {
-      if (this.options.sessionId && entry.session.id !== this.options.sessionId) continue;
+  }
+  /** `entries` were on record before the pane list was read. One created since is left for the next poll. */
+  #reconcile(entries: RecoveryEntry[], panes: Pane[], scopes: Map<string, ScopeProps> | Error): void {
+    for (const entry of entries) {
+      if (this.#entries.get(entry.session.id) !== entry) continue; // forgotten while systemd answered
       try {
         if (entry.ownerId !== this.#config.ownerId) throw new Error("Configured owner differs from recorded owner");
         const pane = panes.find(p => p.target === entry.target);
@@ -294,7 +340,10 @@ export class LinuxTmuxBackend implements SessionBackend {
           entry.processIdentity = posixOps.processIdentity(pane.pid);
           this.#persist(entry);
         }
-        const scope = this.#scope(entry);
+        if (scopes instanceof Error) throw scopes;
+        const known = scopes.get(entry.scope);
+        if (!known) throw new Error("systemd did not report the workload scope");
+        const scope = this.#scope(entry, known);
         const handle = this.#handle(entry);
         if (!pane) {
           if (scope.active) throw new Error("Pane lost but workload scope is alive; terminate or inspect locally");
@@ -366,6 +415,7 @@ export class LinuxTmuxBackend implements SessionBackend {
     this.#handles.delete(id); this.#entries.delete(id);
   }
   close(): void {
+    this.#closed = true;
     clearInterval(this.#timer);
     for (const handle of this.#handles.values()) handle.disconnect();
     this.#registry.close();

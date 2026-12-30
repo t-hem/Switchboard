@@ -5,8 +5,9 @@
  * at once. The candidate causes have different signatures, and each leaves a
  * different line in this daemon's stdout:
  *
- *  - the tmux backend's reconciliation poll runs synchronous `execFileSync`
- *    tmux/systemctl calls on the main thread, so one slow subprocess freezes
+ *  - the tmux backend's reconciliation poll and its control operations run
+ *    synchronous `execFileSync` calls on the main thread (the poll only waits
+ *    for systemd asynchronously), so one slow subprocess freezes
  *    input and output on *every* session at once — and the same blockage shows
  *    here as a late timer;
  *  - a snapshot capture spawns a tmux subprocess per repaint, and a slow one
