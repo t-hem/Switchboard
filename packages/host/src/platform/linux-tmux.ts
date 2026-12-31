@@ -25,6 +25,8 @@ type Pane = { target: string; pid: number; dead: boolean; exitCode: number | nul
  */
 const SLOW_SYNC_MS = 100;
 const SLOW_POLL_MS = 250;
+/** A limited session gives way to everything else when the CPU is short. Everything it starts inherits this. */
+const LIMITED_NICE = 10;
 /** The default message includes argv, which may contain the agent env. */
 const commandError = (file: string, err: unknown): Error => {
   const failure = err as { status?: number; code?: string | number };
@@ -217,7 +219,7 @@ export class LinuxTmuxBackend implements SessionBackend {
         "/usr/bin/systemd-run", "--user", "--scope", "--quiet", `--unit=${entry.scope}`,
         `--description=switchboard:${entry.ownerId}:${session.id}`,
         "--property=KillMode=control-group", "--property=TimeoutStopSec=3",
-        ...(limits ? [`--property=MemoryMax=${limits.memoryGB}G`, "--property=MemorySwapMax=0", `--property=TasksMax=${limits.tasks}`] : []), "--",
+        ...(limits ? [`--nice=${LIMITED_NICE}`, `--property=MemoryMax=${limits.memoryGB}G`, "--property=MemorySwapMax=0", `--property=TasksMax=${limits.tasks}`] : []), "--",
         "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
         "TERM=xterm-256color", "/bin/sh", "-c",
         startScript === undefined

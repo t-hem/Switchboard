@@ -101,7 +101,9 @@ test("one systemctl answer covers every scope; a missing scope stays distinct fr
   assert.equal(parseScopes("").size,0);
 });
 
-test("a tmux server that doesn't answer never holds up the main thread", {skip:process.platform !== "linux" || !fs.existsSync("/usr/bin/tmux")}, () => temporary(async dir => {
+const hasTmux=process.platform === "linux" && fs.existsSync("/usr/bin/tmux");
+/** A backend on its own tmux server, away from any real one. */
+const withServer=(options:{attach:boolean;reconcile?:boolean}, prepare:(dir:string)=>void, run:(backend:LinuxTmuxBackend,server:number,dir:string)=>Promise<void>) => temporary(async dir => {
   const socketPath=path.join(dir,"tmux.sock");
   const tmux=(...args:string[])=>execFileSync("/usr/bin/tmux",["-S",socketPath,"-f","/dev/null",...args],{encoding:"utf8"}).trim();
   let server=0, backend:LinuxTmuxBackend|undefined;
@@ -109,24 +111,48 @@ test("a tmux server that doesn't answer never holds up the main thread", {skip:p
     server=Number(tmux("new-session","-d","-P","-F","#{pid}","sleep 60"));
     fs.chmodSync(socketPath,0o600);
     tmux("set-option","-g","@switchboard-owner","owner");
-    const registry=new RecoveryRegistry(dir,posixOps);
-    registry.put(entry);registry.close();
-    backend=new LinuxTmuxBackend({tmux:{socketPath,ownerId:"owner"}} as HostConfig,dir,{attach:false});
-    process.kill(server,"SIGSTOP");
-    // recover() would ask tmux itself, so the entry is read once the server answers again.
-    let longest=0;
-    for (let last=performance.now(),end=last+2000; last<end;) {
-      await sleep(20);
-      const now=performance.now(); longest=Math.max(longest,now-last); last=now;
-    }
-    process.kill(server,"SIGCONT");
-    assert.ok(longest<1000,`main thread was blocked for ${Math.round(longest)}ms`);
-    const session=backend.recover()[0]!.session;
-    for (let i=0; i<100 && !session.recovery; i++) await sleep(50);
-    assert.ok(session.recovery,"the poll resumes once tmux answers");
-    assert.doesNotMatch(session.recovery,/Owner unavailable/);
+    prepare(dir);
+    backend=new LinuxTmuxBackend({tmux:{socketPath,ownerId:"owner"}} as HostConfig,dir,options);
+    await run(backend,server,dir);
   } finally {
     backend?.close();
     if (server) { process.kill(server,"SIGCONT"); process.kill(server,"SIGKILL"); }
   }
+});
+function hasUserScopes(): boolean {
+  try { execFileSync("/usr/bin/systemd-run",["--user","--scope","--quiet","/bin/true"],{stdio:"ignore",timeout:5000}); return true; }
+  catch { return false; }
+}
+
+test("a tmux server that doesn't answer never holds up the main thread", {skip:!hasTmux}, () => withServer({attach:false}, dir => {
+  const registry=new RecoveryRegistry(dir,posixOps);
+  registry.put(entry);registry.close();
+}, async (backend,server) => {
+  process.kill(server,"SIGSTOP");
+  // recover() would ask tmux itself, so the entry is read once the server answers again.
+  let longest=0;
+  for (let last=performance.now(),end=last+2000; last<end;) {
+    await sleep(20);
+    const now=performance.now(); longest=Math.max(longest,now-last); last=now;
+  }
+  process.kill(server,"SIGCONT");
+  assert.ok(longest<1000,`main thread was blocked for ${Math.round(longest)}ms`);
+  const session=backend.recover()[0]!.session;
+  for (let i=0; i<100 && !session.recovery; i++) await sleep(50);
+  assert.ok(session.recovery,"the poll resumes once tmux answers");
+  assert.doesNotMatch(session.recovery,/Owner unavailable/);
+}));
+
+test("only a session with limits runs at a lower CPU priority", {skip:!hasTmux || !hasUserScopes()}, () => withServer({attach:false,reconcile:false}, () => {}, async (backend,_server,dir) => {
+  const niceOf=async (id:string,limits?:{memoryGB:number;tasks:number}) => {
+    const out=path.join(dir,id);
+    // Through a child shell, as a test suite started by the session would be.
+    backend.create({session:{...entry.session,id,cwd:dir},executable:"/bin/sh",args:["-c",`/bin/sh -c nice > ${out}.tmp && mv ${out}.tmp ${out}`],
+      env:{PATH:"/usr/bin:/bin"},limits});
+    for (let i=0; i<100 && !fs.existsSync(out); i++) await sleep(50);
+    return Number(fs.readFileSync(out,"utf8"));
+  };
+  const usual=os.getPriority();
+  assert.equal(await niceOf(`plain${process.pid}`),usual);
+  assert.equal(await niceOf(`limited${process.pid}`,{memoryGB:1,tasks:64}),10);
 }));
