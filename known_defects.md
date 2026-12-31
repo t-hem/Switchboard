@@ -54,7 +54,7 @@ xterm produced; if nothing was sent, the bytes were synthesized elsewhere.
 
 ## Vibe starts with `>|tmux 3.6` typed into its prompt
 
-**Seen 2026-12-21** on tom-ai-machine, when Relay's Keep active restored a Vibe
+**Seen 2026-12-21**, when Relay's Keep active restored a Vibe
 session through `POST /sessions` (Vibe 3.2.7, tmux 3.6, no browser attached at
 launch). The text sat in Vibe's prompt box; it was never submitted, and the
 operator deleted it. It is not Relay-specific: a throwaway daemon reproduced it

@@ -2,7 +2,8 @@
   "name": "switchboard",
   "version": "0.1.0",
   "private": true,
-  "description": "Personal control plane for terminal coding agents across several machines",
+  "license": "MIT",
+  "description": "Control plane for terminal coding agents across several machines",
   "workspaces": [
     "packages/host",
     "packages/web"

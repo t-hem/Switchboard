@@ -5,10 +5,6 @@ dist/
 .env
 .vite/
 
-# Operator reference archives; never commit
-aisuite-main.zip
-openworker-main.zip
-
 # Operator defect screenshots, referenced from known_defects.md
 Vibe_Scrollbar_Issue.png
 

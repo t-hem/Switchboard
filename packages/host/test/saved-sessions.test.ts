@@ -9,14 +9,14 @@ test("saved sessions survive a restart, newest first, under their current names"
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sb-saved-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "saved.json");
-  const names = new Map([["a", "Bandit"]]);
+  const names = new Map([["a", "Build review"]]);
   const open = () => new SavedSessions(file, (c) => names.get(c.id));
   const saved = open();
   const conv = (id: string) => ({ harness: "vibe", profile: "", id });
   saved.save(conv("a"), { agent: "vibe", cwd: "/a" }, 1);
   saved.save(conv("b"), { agent: "vibe", cwd: "/b", label: "Launch label" }, 2);
   saved.save(conv("a"), { agent: "vibe", cwd: "/a", title: "harness title" }, 3);
-  assert.deepEqual(open().list().map((s) => [s.conversationId, s.name, s.title, s.lastUsedAt]), [["a", "Bandit", "harness title", 3], ["b", "Launch label", undefined, 2]]);
+  assert.deepEqual(open().list().map((s) => [s.conversationId, s.name, s.title, s.lastUsedAt]), [["a", "Build review", "harness title", 3], ["b", "Launch label", undefined, 2]]);
   names.set("a", "Renamed");
   assert.equal(saved.list()[0]!.name, "Renamed");
 

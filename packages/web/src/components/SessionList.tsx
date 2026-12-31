@@ -7,7 +7,7 @@ import { rowKey, useSessionOrder } from "../state/useSessionOrder.ts";
 import type { HostState, Session, SessionRef } from "../types.ts";
 
 /**
- * The folder a session runs in. A home or drive root says nothing on its own ("tom"),
+ * The folder a session runs in. A home or drive root says nothing on its own ("you"),
  * so those show the whole path instead.
  */
 export function folderLabel(cwd: string): string {

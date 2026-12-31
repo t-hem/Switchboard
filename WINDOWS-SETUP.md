@@ -12,8 +12,8 @@ The Windows daemon hosts interactive sessions through the direct PTY backend. Ma
   machine in the fleet, so a path that is right here is wrong everywhere else. If the
   daemon can't find an agent binary, the fix is `pathPrepend` in *this machine's*
   `host.json`. Bare commands only in `agents.json` (`"cmd": "claude"`).
-- **Never transmit the token in `host.json`** anywhere except to Thomas, who enters it
-  in his browser. It is per-machine and never part of any sync payload.
+- **Never transmit the token in `host.json`** anywhere except to the operator, who enters
+  it in their browser. It is per-machine and never part of any sync payload.
 - **Never execute an agent's `install` string.** It is display-only.
 - An agent that is configured but not installed is a **normal state**, not a bug.
 
@@ -50,7 +50,7 @@ updates first.
 ## 2. Clone and install
 
 ```powershell
-git clone git@github.com:t-hem/Switchboard.git
+git clone https://github.com/t-hem/Switchboard.git
 cd Switchboard
 npm install
 ```
@@ -66,7 +66,7 @@ npm run dev:host
 ```
 
 First run creates `%USERPROFILE%\.switchboard\` with `host.json` and `agents.json`,
-and **prints the token once**. Save it — Thomas needs it to add this host.
+and **prints the token once**. Save it — the operator needs it to add this host.
 
 In a second terminal:
 
@@ -129,7 +129,7 @@ tailscale serve status
 ```
 
 That yields `https://<machine>.<tailnet>.ts.net:8443`. Report that URL and the token
-to Thomas so he can add the host.
+to the operator so they can add the host.
 
 Nothing goes on `tailscale funnel` — this is tailnet-only.
 
@@ -167,7 +167,7 @@ quirk needs a home, that is the file. A Windows change cannot alter the POSIX pa
 Both objects are plain values, so both are driven by `test/platform.test.ts` on any OS,
 and `test/escalation.test.ts` drives the kill escalation against fakes that ignore a
 kill or throw the way node-pty does. Add a case there for anything new you find — it is
-how the Linux box catches a Windows regression it cannot otherwise reach.
+how a Linux machine catches a Windows regression it cannot otherwise reach.
 
 - **"Unable to start terminal process: CreateProcess failed"** on spawn —
   `CreateProcess` cannot execute `.cmd`/`.bat` and node-pty passes the path straight
@@ -194,10 +194,10 @@ how the Linux box catches a Windows regression it cannot otherwise reach.
 
 ## Report back
 
-Give Thomas, in one message:
+Give the operator, in one message:
 
 1. This machine's `hostLabel` and its `https://...:8443` URL.
-2. The token (he needs it to add the host).
+2. The token (they need it to add the host).
 3. The checklist above, each item pass/fail, with exact error text for any failure.
 4. Anything you changed in `host.json` and why.
 

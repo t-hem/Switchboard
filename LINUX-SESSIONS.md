@@ -1,7 +1,6 @@
 # Linux persistent sessions
 
-Deployed on tom-ai-machine since 2026-09-16, and in use on tom-llm-machine and
-tom-laptop-linux too. Windows keeps the direct backend.
+In daily use on several Linux hosts since 2026-09-16. Windows keeps the direct backend.
 
 ## Ownership decision
 
@@ -149,12 +148,11 @@ gate files or lock directories blindly. If a lock is incomplete, verify its PID/
 identity is no longer live before preserving/renaming it for manual recovery. A failed
 recovery does not justify abandoning a potentially running process.
 
-## Deployment record (tom-ai-machine, 2026-09-16)
+## A deployed host
 
-The live daemon uses tmux. Machine-local files are
+The machine-local files are
 `~/.config/systemd/user/switchboard-owner.service`, `~/.switchboard/tmux-owner.conf`,
-`~/.switchboard/owner.sock` and the tmux block in `~/.switchboard/host.json`.
-`~/.switchboard/host.pre-tmux.json` is the private configuration backup. These files
+`~/.switchboard/owner.sock` and the tmux block in `~/.switchboard/host.json`. These files
 are deliberately not committed. The owner has no PartOf/BindsTo relationship with
 `switchboard.service`; its foreground ExecStart runs tmux independently. Each workload
 uses a separate transient scope. The owner is enabled at user-service startup.

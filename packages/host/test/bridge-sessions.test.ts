@@ -90,15 +90,15 @@ test("a conversation is saved once a turn runs in it, and can be reopened after 
   await until(() => sessions.get(s.id)?.delivery);
   sessions.write(s.id, "hello\n");
   const conv = await until(() => sessions.get(s.id)?.conversation);
-  sessions.setCustomTitle(s.id, "Bandit");
+  sessions.setCustomTitle(s.id, "Build review");
   await sleep(200);
   assert.equal(saved(conv.id), undefined, "a running session is not offered");
   await sessions.kill(s.id);
   const entry = await until(() => saved(conv.id));
-  assert.deepEqual([entry.agent, entry.cwd, entry.name], ["sample", dir, "Bandit"]);
+  assert.deepEqual([entry.agent, entry.cwd, entry.name], ["sample", dir, "Build review"]);
 
   const again = await sessions.createSession({ agent: entry.agent, cwd: entry.cwd, resume: { conversationId: entry.conversationId } });
-  await until(() => sessions.get(again.id)?.customTitle === "Bandit");
+  await until(() => sessions.get(again.id)?.customTitle === "Build review");
   assert.equal(saved(conv.id), undefined);
   await sessions.kill(again.id);
 
@@ -221,10 +221,10 @@ test("a Pi task with a tool list asks for toolPolicy with Bridge tool names", as
   const sessions = taskManager(fakeMcpAdapter(root, "pi", ["launch", "deliver", "mcp", "toolPolicy"]), root, true, true);
   const s = await sessions.createSession({ agent: "pi", cwd: dir, idempotencyKey: "task-pi",
     managed: { source: "app", taskId: "tp", kind: "temporary" },
-    taskMcp: { delivery: "bridge-v1", token: "x".repeat(43), tools: ["report_result"], servers: [{ name: "job-finder", url: "http://c/task-mcp/jf" }] } });
+    taskMcp: { delivery: "bridge-v1", token: "x".repeat(43), tools: ["report_result"], servers: [{ name: "inventory", url: "http://c/task-mcp/inv" }] } });
   try {
     const req = JSON.parse(fs.readFileSync(path.join(s.bridge!.stateDir, "request.json"), "utf8"));
-    assert.deepEqual(req.toolPolicy, { allow: ["job-finder.report_result"] });
+    assert.deepEqual(req.toolPolicy, { allow: ["inventory.report_result"] });
     assert.ok(req.required.includes("toolPolicy"));
   } finally { await sessions.kill(s.id); fs.rmSync(root, { recursive: true, force: true }); }
 });
