@@ -12,14 +12,24 @@ import { ptyChunkToBytes } from "../ptybytes.js";
 import { TmuxQueryFilter } from "./tmux-queries.js";
 import { captureTerminal, TmuxInputModes, workloadPaneTitle } from "./tmux-display.js";
 
+const OWNER_QUERY = ["show-options", "-gqv", "@switchboard-owner"];
+const SESSIONS_QUERY = ["list-sessions", "-F", "#{session_name}"];
+// pane_title is last and rejoined: it is arbitrary text the workload chose and may
+// itself contain a tab, whereas every field before it is base64 or numeric.
+const PANES_QUERY = ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{pane_dead}\t#{pane_dead_status}\t#{@switchboard-metadata}\t#{pane_title}"];
 type Pane = { target: string; pid: number; dead: boolean; exitCode: number | null; metadata: string; title: string };
 /**
- * Sync subprocesses run on the main thread — inside the 1s reconciliation poll,
- * mostly — so one this slow is a fleet-wide typing stall. The label is the tmux
+ * Sync subprocesses run on the main thread — for control operations and when a
+ * workload exits — so one this slow is a fleet-wide typing stall. The label is the tmux
  * subcommand or binary name, never the arguments: argv can carry agent env.
  */
 const SLOW_SYNC_MS = 100;
 const SLOW_POLL_MS = 250;
+/** The default message includes argv, which may contain the agent env. */
+const commandError = (file: string, err: unknown): Error => {
+  const failure = err as { status?: number; code?: string | number };
+  return new Error(`${file} operation failed (${failure.code ?? failure.status ?? "unknown"}); inspect owner/service status`);
+};
 const command = (file: string, args: string[], label?: string): string => {
   const startedAt = performance.now();
   try {
@@ -27,9 +37,7 @@ const command = (file: string, args: string[], label?: string): string => {
       encoding: "utf8", timeout: 5000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   } catch (err) {
-    // execFileSync's default message includes argv, which may contain the agent env.
-    const failure = err as { status?: number; code?: string };
-    throw new Error(`${file} operation failed (${failure.code ?? failure.status ?? "unknown"}); inspect owner/service status`);
+    throw commandError(file, err);
   } finally {
     const ms = performance.now() - startedAt;
     if (ms >= SLOW_SYNC_MS) {
@@ -49,17 +57,26 @@ export function parseScopes(output: string): Map<string, ScopeProps> {
   return scopes;
 }
 const execFileAsync = promisify(execFile);
-/** Every scope in one request, off the main thread: a systemd reload can hold the answer for half a second. */
+/** The same without blocking. The poll uses it: a busy machine can hold any answer for a while. */
+async function commandAsync(file: string, args: string[]): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(file, args, { encoding: "utf8", timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
+    return stdout.trim();
+  } catch (err) {
+    throw commandError(file, err);
+  }
+}
+/** Every scope in one request: a systemd reload can hold the answer for half a second. */
 async function queryScopes(units: string[]): Promise<Map<string, ScopeProps>> {
   if (units.length === 0) return new Map();
-  try {
-    const { stdout } = await execFileAsync("/usr/bin/systemctl", ["--user", "show", ...units, ...SCOPE_QUERY],
-      { encoding: "utf8", timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
-    return parseScopes(stdout);
-  } catch (err) {
-    const failure = err as { code?: string | number };
-    throw new Error(`/usr/bin/systemctl operation failed (${failure.code ?? "unknown"}); inspect owner/service status`);
-  }
+  return parseScopes(await commandAsync("/usr/bin/systemctl", ["--user", "show", ...units, ...SCOPE_QUERY]));
+}
+function parsePanes(output: string): Pane[] {
+  return output ? output.split("\n").map(line => {
+    const [target, pid, dead, status, metadata, ...title] = line.split("\t");
+    return { target: target!, pid: Number(pid), dead: dead === "1", exitCode: status ? Number(status) : null,
+      metadata: metadata ?? "", title: title.join("\t") };
+  }) : [];
 }
 const errorText = (err: unknown): string => err instanceof Error ? err.message : String(err);
 
@@ -110,28 +127,31 @@ export class LinuxTmuxBackend implements SessionBackend {
   }
 
   #tmux(...args: string[]): string { return command("/usr/bin/tmux", ["-S", this.#config.socketPath, "-N", ...args], args[0]); }
-  #owner(): void {
+  #tmuxAsync(...args: string[]): Promise<string> { return commandAsync("/usr/bin/tmux", ["-S", this.#config.socketPath, "-N", ...args]); }
+  #checkSocket(): void {
     const stat = fs.statSync(this.#config.socketPath);
     if (!stat.isSocket() || stat.uid !== process.getuid!() || (stat.mode & 0o077) !== 0) {
       throw new Error("tmux socket must be private and owned by this user");
     }
-    if (this.#tmux("show-options", "-gqv", "@switchboard-owner") !== this.#config.ownerId) {
-      throw new Error("tmux owner identity mismatch; no resources touched");
-    }
+  }
+  #checkOwner(owner: string): void {
+    if (owner !== this.#config.ownerId) throw new Error("tmux owner identity mismatch; no resources touched");
+  }
+  #owner(): void {
+    this.#checkSocket();
+    this.#checkOwner(this.#tmux(...OWNER_QUERY));
   }
   #panes(): Pane[] {
     this.#owner();
     // list-panes requires a current target even with -a; a fresh replacement
     // owner has none. Empty inventory is different from an unreachable owner.
-    if (!this.#tmux("list-sessions", "-F", "#{session_name}")) return [];
-    // pane_title is last and rejoined: it is arbitrary text the workload chose and may
-    // itself contain a tab, whereas every field before it is base64 or numeric.
-    const output = this.#tmux("list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{pane_dead}\t#{pane_dead_status}\t#{@switchboard-metadata}\t#{pane_title}");
-    return output ? output.split("\n").map(line => {
-      const [target, pid, dead, status, metadata, ...title] = line.split("\t");
-      return { target: target!, pid: Number(pid), dead: dead === "1", exitCode: status ? Number(status) : null,
-        metadata: metadata ?? "", title: title.join("\t") };
-    }) : [];
+    return this.#tmux(...SESSIONS_QUERY) ? parsePanes(this.#tmux(...PANES_QUERY)) : [];
+  }
+  /** #panes for the poll, with the same checks. */
+  async #panesAsync(): Promise<Pane[]> {
+    this.#checkSocket();
+    this.#checkOwner(await this.#tmuxAsync(...OWNER_QUERY));
+    return await this.#tmuxAsync(...SESSIONS_QUERY) ? parsePanes(await this.#tmuxAsync(...PANES_QUERY)) : [];
   }
   #tag(entry: RecoveryEntry): void {
     this.#tmux("set-option", "-t", entry.target, "@switchboard-metadata", Buffer.from(JSON.stringify(entry)).toString("base64"));
@@ -297,40 +317,34 @@ export class LinuxTmuxBackend implements SessionBackend {
   }
   /**
    * Panes first, then scopes: a scope answer is never older than the pane list it is judged with.
-   * Only waiting for systemd is asynchronous; the decisions run in one go once both are known.
+   * Waiting for tmux and systemd is asynchronous; the decisions run in one go once both are known.
    */
   async #poll(): Promise<void> {
     const { sessionId } = this.options;
     const entries = [...this.#entries.values()].filter(entry => !sessionId || entry.session.id === sessionId);
-    const panes = this.#timed("pane list", () => {
-      try { return this.#panes(); }
-      catch (err) {
-        for (const entry of this.#entries.values()) {
-          entry.session.recovery = `Owner unavailable: ${errorText(err)}`;
-          this.#handles.get(entry.session.id)?.detach();
-        }
-        return null;
+    let panes: Pane[];
+    try { panes = await this.#panesAsync(); }
+    catch (err) {
+      if (this.#closed) return;
+      for (const entry of this.#entries.values()) {
+        entry.session.recovery = `Owner unavailable: ${errorText(err)}`;
+        this.#handles.get(entry.session.id)?.detach();
       }
-    });
-    if (!panes) return;
+      return;
+    }
     let scopes: Map<string, ScopeProps> | Error;
     try { scopes = await queryScopes(entries.map(entry => entry.scope)); }
     catch (err) { scopes = err instanceof Error ? err : new Error(String(err)); }
     if (this.#closed) return;
-    this.#timed("reconciliation", () => this.#reconcile(entries, panes, scopes));
-  }
-  #timed<T>(step: string, run: () => T): T {
     const startedAt = performance.now();
-    try { return run(); }
-    finally {
-      const ms = performance.now() - startedAt;
-      if (ms >= SLOW_POLL_MS) console.log(`[lag] ${step} took ${Math.round(ms)}ms (${this.#entries.size} sessions) — input waits behind it`);
-    }
+    this.#reconcile(entries, panes, scopes);
+    const ms = performance.now() - startedAt;
+    if (ms >= SLOW_POLL_MS) console.log(`[lag] reconciliation took ${Math.round(ms)}ms (${this.#entries.size} sessions) — input waits behind it`);
   }
   /** `entries` were on record before the pane list was read. One created since is left for the next poll. */
   #reconcile(entries: RecoveryEntry[], panes: Pane[], scopes: Map<string, ScopeProps> | Error): void {
     for (const entry of entries) {
-      if (this.#entries.get(entry.session.id) !== entry) continue; // forgotten while systemd answered
+      if (this.#entries.get(entry.session.id) !== entry) continue; // forgotten while tmux or systemd answered
       try {
         if (entry.ownerId !== this.#config.ownerId) throw new Error("Configured owner differs from recorded owner");
         const pane = panes.find(p => p.target === entry.target);
