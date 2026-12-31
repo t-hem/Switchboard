@@ -143,16 +143,13 @@ test("a tmux server that doesn't answer never holds up the main thread", {skip:!
   assert.doesNotMatch(session.recovery,/Owner unavailable/);
 }));
 
-test("only a session with limits runs at a lower CPU priority", {skip:!hasTmux || !hasUserScopes()}, () => withServer({attach:false,reconcile:false}, () => {}, async (backend,_server,dir) => {
-  const niceOf=async (id:string,limits?:{memoryGB:number;tasks:number}) => {
-    const out=path.join(dir,id);
-    // Through a child shell, as a test suite started by the session would be.
-    backend.create({session:{...entry.session,id,cwd:dir},executable:"/bin/sh",args:["-c",`/bin/sh -c nice > ${out}.tmp && mv ${out}.tmp ${out}`],
-      env:{PATH:"/usr/bin:/bin"},limits});
-    for (let i=0; i<100 && !fs.existsSync(out); i++) await sleep(50);
-    return Number(fs.readFileSync(out,"utf8"));
+test("only a session with limits gives way when the CPU is busy", {skip:!hasTmux || !hasUserScopes()}, () => withServer({attach:false,reconcile:false}, () => {}, async (backend,_server,dir) => {
+  const weightOf=(id:string,limits?:{memoryGB:number;tasks:number}) => {
+    backend.create({session:{...entry.session,id,cwd:dir},executable:"/bin/sleep",args:["30"],env:{PATH:"/usr/bin:/bin"},limits});
+    const scope=`sw-owner-${id}.scope`;
+    try { return execFileSync("/usr/bin/systemctl",["--user","show",scope,"-p","CPUWeight","--value"],{encoding:"utf8"}).trim(); }
+    finally { execFileSync("/usr/bin/systemctl",["--user","kill","--signal=SIGKILL",scope]); }
   };
-  const usual=os.getPriority();
-  assert.equal(await niceOf(`plain${process.pid}`),usual);
-  assert.equal(await niceOf(`limited${process.pid}`,{memoryGB:1,tasks:64}),10);
+  assert.equal(weightOf(`plain${process.pid}`),"[not set]");
+  assert.equal(weightOf(`limited${process.pid}`,{memoryGB:1,tasks:64}),"20");
 }));

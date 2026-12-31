@@ -14,7 +14,7 @@ export type SpawnRequest = {
   mcpToken?: string;
   /**
    * Limits on everything the session runs together, which includes what it writes to a tmpfs.
-   * A session with limits also runs at a lower CPU priority.
+   * A session with limits also gets a smaller share of a busy CPU.
    */
   limits?: { memoryGB: number; tasks: number };
 };
