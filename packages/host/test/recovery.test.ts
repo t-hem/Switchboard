@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { RecoveryRegistry, type RecoveryEntry } from "../src/backends/registry.ts";
 import { posixOps } from "../src/platform/posix.ts";
 import { LinuxTmuxBackend, parseScopes } from "../src/platform/linux-tmux.ts";
@@ -14,12 +16,12 @@ const entry: RecoveryEntry = {
   session: {id: "example", agent: "bash", cwd: "/tmp", label: "test", status: "running", exitCode: null,
     pid: 0, cols: 80, rows: 24, createdAt: 1, lastOutputAt: 1},
 };
-function temporary(run: (dir: string) => void) {
+async function temporary(run: (dir: string) => void | Promise<void>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sw-registry-test-"));
-  try { run(dir); } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  try { await run(dir); } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
 
-test("offline recovery disables the reconciliation timer", {skip:process.platform !== "linux" || !fs.existsSync("/usr/bin/tmux")}, t => temporary(dir => {
+test("offline recovery disables the reconciliation timer", {skip:process.platform !== "linux" || !fs.existsSync("/usr/bin/tmux")}, t => temporary(async dir => {
   const registry=new RecoveryRegistry(dir,posixOps);
   registry.put(entry);registry.close();
   t.mock.timers.enable({apis:["setInterval"]});
@@ -29,6 +31,7 @@ test("offline recovery disables the reconciliation timer", {skip:process.platfor
     try {
       const session=backend.recover()[0]!.session;
       t.mock.timers.tick(2000);
+      await new Promise(resolve => setImmediate(resolve)); // the poll reports in its own time
       assert.equal(Boolean(session.recovery),reconcile);
     } finally {backend.close();}
   }
@@ -97,3 +100,33 @@ test("one systemctl answer covers every scope; a missing scope stays distinct fr
   assert.equal(scopes.get("c.scope"),undefined);
   assert.equal(parseScopes("").size,0);
 });
+
+test("a tmux server that doesn't answer never holds up the main thread", {skip:process.platform !== "linux" || !fs.existsSync("/usr/bin/tmux")}, () => temporary(async dir => {
+  const socketPath=path.join(dir,"tmux.sock");
+  const tmux=(...args:string[])=>execFileSync("/usr/bin/tmux",["-S",socketPath,"-f","/dev/null",...args],{encoding:"utf8"}).trim();
+  let server=0, backend:LinuxTmuxBackend|undefined;
+  try {
+    server=Number(tmux("new-session","-d","-P","-F","#{pid}","sleep 60"));
+    fs.chmodSync(socketPath,0o600);
+    tmux("set-option","-g","@switchboard-owner","owner");
+    const registry=new RecoveryRegistry(dir,posixOps);
+    registry.put(entry);registry.close();
+    backend=new LinuxTmuxBackend({tmux:{socketPath,ownerId:"owner"}} as HostConfig,dir,{attach:false});
+    process.kill(server,"SIGSTOP");
+    // recover() would ask tmux itself, so the entry is read once the server answers again.
+    let longest=0;
+    for (let last=performance.now(),end=last+2000; last<end;) {
+      await sleep(20);
+      const now=performance.now(); longest=Math.max(longest,now-last); last=now;
+    }
+    process.kill(server,"SIGCONT");
+    assert.ok(longest<1000,`main thread was blocked for ${Math.round(longest)}ms`);
+    const session=backend.recover()[0]!.session;
+    for (let i=0; i<100 && !session.recovery; i++) await sleep(50);
+    assert.ok(session.recovery,"the poll resumes once tmux answers");
+    assert.doesNotMatch(session.recovery,/Owner unavailable/);
+  } finally {
+    backend?.close();
+    if (server) { process.kill(server,"SIGCONT"); process.kill(server,"SIGKILL"); }
+  }
+}));

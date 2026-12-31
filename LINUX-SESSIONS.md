@@ -110,9 +110,10 @@ reads a fresh status. tmux 3.2a's observed unreaped-zombie case receives a SIGCH
 only when the pane's verified parent is the configured server. Signal deaths remain
 `null`, not an invented successful result.
 
-The one-second reconciliation currently uses bounded synchronous local commands. This
-is intended for a personal host, not a high-session-count service; bus/owner stalls can
-delay HTTP responses. The daemon logs one `[lag]` line when that happens (`src/latency.ts`).
+The one-second reconciliation waits for tmux and systemd without blocking. Starting,
+stopping and removing a session, and recording an exit, still use bounded synchronous
+local commands. This is intended for a personal host, not a high-session-count service;
+bus/owner stalls during those can delay terminals and HTTP responses. The daemon logs one `[lag]` line when that happens (`src/latency.ts`).
 Browser reconnect resets xterm before replay; the snapshot protocol above restores the
 pane's retained history.
 
