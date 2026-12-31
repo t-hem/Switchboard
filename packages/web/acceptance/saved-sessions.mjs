@@ -37,7 +37,7 @@ try {
   await until(() => sessions.get(first.id)?.delivery, 'binding');
   sessions.write(first.id, 'hello\r');
   const conversation = await until(() => sessions.get(first.id)?.conversation, 'conversation');
-  sessions.setCustomTitle(first.id, 'Bandit');
+  sessions.setCustomTitle(first.id, 'Build review');
   await sessions.kill(first.id);
   await until(() => sessions.savedSessions().length === 1, 'saved');
 
@@ -64,7 +64,7 @@ try {
   const field = label => `//label[span[text()="${label}"]]//`;
   const select = label => page.waitForSelector(`xpath/${field(label)}select`);
   const directory = () => page.$eval('input[placeholder="or type a path"]', el => ({value:el.value,disabled:el.disabled}));
-  assert.deepEqual(await (await select('Saved session')).evaluate(el => [...el.options].map(o => o.text)), ['— start a new one —','Bandit']);
+  assert.deepEqual(await (await select('Saved session')).evaluate(el => [...el.options].map(o => o.text)), ['— start a new one —','Build review']);
   assert.deepEqual(await directory(), {value:'',disabled:false});
   await (await select('Agent')).select('other');
   await until(async () => !(await page.evaluate(() => document.body.innerText.toLowerCase().includes('saved session'))), 'other agents do not offer it');
@@ -80,7 +80,7 @@ try {
   const again = await until(() => sessions.list().find(s => s.status === 'running' && s.conversation), 'the reopened session');
   assert.equal(again.conversation.id, conversation.id);
   assert.equal(again.cwd, repo);
-  await page.waitForFunction(() => document.querySelector('.xterm') && document.querySelector('main header')?.textContent.includes('Bandit'));
+  await page.waitForFunction(() => document.querySelector('.xterm') && document.querySelector('main header')?.textContent.includes('Build review'));
   assert.deepEqual(errors, []);
   console.log('PASS a saved session is offered for its agent, fixes the directory, and reopens under its name');
 } finally {

@@ -19,11 +19,10 @@ Use `nvm use` (or `nvm install` first) to select the pinned Node 22.23.2.
 `npm test` runs the host suite. `npm run typecheck` checks both workspaces. After `npm run build -w @switchboard/host`, the scripts in `packages/host/acceptance/` drive a real daemon. See the [acceptance README](packages/host/acceptance/README.md).
 
 The automated suites drive real daemons, real PTYs and a real browser, and they run
-on Linux. Beyond them, as of 2026-12-25: three Linux hosts run the daemon under systemd
+on Linux. Beyond them, as of 2026-12-25: several Linux hosts run the daemon under systemd
 with the tmux backend and the Harness Bridge, the phone and desktop clients are in
 daily use, and the Windows daemon has had two real runs. What has *not* happened is a
-mixed Windows and Linux fleet: the last note on the Windows box (2026-09-15) has it out
-of action with unrelated hardware faults.
+mixed Windows and Linux fleet.
 
 This file is the handoff: what is proven, what is not, and exactly how to check the
 rest. Work top to bottom — it is ordered so the most likely blocker comes first.
@@ -57,7 +56,7 @@ Open a new Switchboard PTY with a resumable conversation and give it a name usin
 
 ## 1. Windows daemon — highest risk
 
-**Second Windows run on `desktop-icu1edp` (Windows 10) re-verified the fixes.** The two
+**A second Windows 10 run re-verified the fixes.** The two
 bugs the first run found — no terminal output reaching clients, and `DELETE` answering
 204 without killing anything — are confirmed fixed against real hardware: a `codex`
 session streamed 1451 bytes as binary frames with no `TypeError` in the log, and
@@ -82,7 +81,7 @@ known traps attached. Hand it to a session running on that machine.
 - [x] **`npm install` installs `node-pty`.** Verified on Windows 10: 1.1.0 ships
       prebuilt Windows binaries and never invoked node-gyp, so VS Build Tools and
       Python are **not** prerequisites.
-- [x] **Daemon starts.** Reports `TOM-DESKTOP (win32)`, lists all four agents and does
+- [x] **Daemon starts.** Reports the hostname and `win32`, lists all four agents and does
       not crash on the two that are missing.
 - [x] **Availability probe finds `.cmd` shims.** npm-installed `claude.cmd` and
       `codex.cmd` both resolve via `PATHEXT` and report `available: true` — and flip
@@ -130,12 +129,10 @@ known traps attached. Hand it to a session running on that machine.
 
 ## 2. The real fleet
 
-The three-host behaviour was first proven with three daemons on one Linux box, and three
+The three-host behaviour was first proven with three daemons on one Linux box, and
 real Linux hosts now run as a fleet. These items have not been recorded as checked.
 
-**Blocked as of 2026-09-15:** the Windows parts need `desktop-icu1edp`, which was throwing
-DPC watchdog errors. That box has to be healthy again before those, and before the
-remaining two Windows items in §1.
+The Windows parts, like the remaining two items in §1, still need a run on a real Windows machine.
 
 - [ ] **A mixed-platform fleet.** Windows + Windows + Linux in one merged list.
 - [ ] **A genuinely powered-off machine.** This is a different code path from the
@@ -155,9 +152,8 @@ remaining two Windows items in §1.
 
 ## 3. `tailscale serve`
 
-**Running on `tom-ai-machine` (Linux) since the first phone run, 2026-09-15.** The
-phone reaches the client and the daemon over it. The daemons on `tom-llm-machine` and
-`tom-laptop-linux` are served the same way (checked 2026-12-25).
+**In use on Linux since the first phone run, 2026-09-15.** The phone reaches the client
+and every daemon over it (checked 2026-12-25).
 
 - [x] **Each daemon is served over HTTPS**, not just the client:
       `tailscale serve --bg --https=8443 7777`. Verified on the Linux box;
@@ -291,9 +287,8 @@ to focus the input bar when the terminal is tapped, not to repair raw typing.
       *Half-done, 2026-09-15.* A full working session — this checklist's own edits
       among them — was driven from the phone against the **Linux** daemon over
       `tailscale serve`, including answering prompts with the quick keys. What that
-      does not cover is the cross-machine half, which is the actual point. The Windows
-      box is throwing DPC watchdog errors and needs troubleshooting before it can host
-      the other end.
+      does not cover is the cross-machine half, which is the actual point. It needs a
+      Windows host.
 
 That last one is the whole point of the project. Everything else is scaffolding for it.
 
@@ -424,8 +419,8 @@ will otherwise waste time:
   pid=$(ss -lptnH "sport = :17788" | grep -oP 'pid=\K[0-9]+' | head -1); [ -n "$pid" ] && kill "$pid"
   ```
 
-- **Do not use port 7788 for a test daemon.** Relay listens there on tom-ai-machine, so the
-  command above would stop Relay. The examples use 17788.
+- **Do not use a port another service listens on for a test daemon**, since the command
+  above would stop that service. The examples use 17788.
 
 Use a throwaway `SWITCHBOARD_DIR` for anything automated so it never touches
 `~/.switchboard`.
@@ -457,8 +452,8 @@ Browser reconnect/takeover/resize with the persistent backend, a real coding-age
 self-upgrade, phone use and real Windows hardware checks are not implied by these
 server tests. Windows remains on its original direct path.
 
-tom-ai-machine, which serves the client, has a `switchboard-web.timer` that rebuilds the served web bundle
-from source every two minutes. Pause it while editing/testing UI changes to avoid
+If the machine that serves the client rebuilds the bundle from source on a timer,
+pause it while editing/testing UI changes to avoid
 publishing unfinished source; restore it after the verified UI build/rollout. A temporary `--outDir` permits web build checks without replacing
 the live served bundle.
 

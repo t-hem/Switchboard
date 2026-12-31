@@ -1,6 +1,6 @@
 # Switchboard
 
-A personal control plane for terminal coding agents running across several machines.
+A control plane for terminal coding agents running across several machines.
 
 Each machine runs a **host daemon** (`packages/host`) that spawns and owns agent CLI
 processes (Claude Code, Codex, Vibe, Pi, Gemini CLI, …) in real PTYs. A single static
@@ -52,7 +52,7 @@ curl http://localhost:7777/health
 
 ```json
 {
-  "hostLabel": "thomas-ai-machine",
+  "hostLabel": "desktop1",
   "platform": "linux",
   "version": "0.1.0",
   "agents": [{ "name": "claude", "available": true }],
@@ -174,7 +174,7 @@ On startup it reads the ledger and reports survivors:
 
 ```
 2 orphaned session(s) survived a previous run:
-  16fWHpckO97tV7cdZqsQy  pid 147218  bash   /home/thomas/myrepo
+  16fWHpckO97tV7cdZqsQy  pid 147218  bash   /home/you/myrepo
 Nothing was killed. Use the client, or POST /orphans/kill, to clean up.
 ```
 
@@ -254,8 +254,7 @@ Remote consumers such as Relay reach session bindings through this daemon, never
 Both take `Authorization: Bearer <token>` (or `?token=`) with the host token or a narrower
 `bridge.subscriberToken` (32+ characters) from `host.json`.
 
-With the Bridge enabled, the daemon also keeps conversations active (it replaces Relay's restore
-loop, host by host). The catalog lives in `~/.switchboard/keep-active.json` and is never synced:
+With the Bridge enabled, the daemon also keeps conversations active. The catalog lives in `~/.switchboard/keep-active.json` and is never synced:
 
 - `GET /bridge/persistence` lists `{conversationId, harness, agent, cwd, label?, state, detail?,
   sessionId?}` with `state` one of `running`, `restoring`, `waiting`, `failed`.
@@ -314,50 +313,37 @@ every machine in the fleet, so a path that is correct on one is wrong everywhere
 `agents.json` names bare commands (`"cmd": "claude"`); `host.json` says where this
 machine finds them.
 
-## Fleet agent instructions (Relay coordination)
+## Fleet agent instructions (optional)
 
-Every harness on every machine carries a short **coordination block** in its *global*
-instructions. It tells the agent which machine it is on, its SSH peers, that all three
-hosts share Relay (`~/relay`; `who_is_online`, `send_dm`, `post_to_channel`,
-`get_unread_messages`), and how to handle shared resources: find the owner and ask
-before touching another session's files, processes, ports, disk or GPU. It lives
-outside this repo, in each harness's home, so it is easy to forget. This is the list.
+When agents run on several machines, it helps to give every harness the same short **coordination
+block** in its *global* instructions: which machine it is on, its SSH peers, how to reach the other
+agents, and to ask before touching another session's files, processes, ports, disk or GPU.
+
+[`scripts/agent-coordination.sh`](scripts/agent-coordination.sh) installs it. The text is yours and
+stays on the machine, in `~/.switchboard/agent-coordination.md`. Start from the
+[example](scripts/agent-coordination.example.md), which assumes the agents share
+[Relay](https://github.com/t-hem/relay) for messages:
+
+```sh
+cp scripts/agent-coordination.example.md ~/.switchboard/agent-coordination.md   # then edit it
+sh scripts/agent-coordination.sh --check                    # what is present / missing here
+sh scripts/agent-coordination.sh                            # install where missing
+ssh user@host 'sh -s -- --check' < scripts/agent-coordination.sh   # another machine, with its own text
+```
+
+The script only writes to harness homes that exist and skips files that already have the block.
 
 | Harness | Global instruction file | Notes |
 | --- | --- | --- |
-| Claude Code | `~/.claude/CLAUDE.md`; `~/.claude-2/CLAUDE.md` is a **symlink** to it | Each config dir (`CLAUDE_CONFIG_DIR`) reads its own file, but a `~/.claude-2` session started in `~` also loads `~/.claude/CLAUDE.md` as that directory's project `.claude/CLAUDE.md`. Two copies would show the block twice; Claude dedupes the symlink. Edit `~/.claude/CLAUDE.md` only. |
+| Claude Code | `~/.claude/CLAUDE.md`; in a second config dir such as `~/.claude-2`, `CLAUDE.md` is a **symlink** to it | Each config dir (`CLAUDE_CONFIG_DIR`) reads its own file, but a `~/.claude-2` session started in `~` also loads `~/.claude/CLAUDE.md` as that directory's project `.claude/CLAUDE.md`. Two copies would show the block twice; Claude dedupes the symlink. Edit `~/.claude/CLAUDE.md` only. |
 | Codex | `~/.codex/AGENTS.md` | A non-empty `~/.codex/AGENTS.override.md` replaces it; the script writes there instead if one exists. |
 | Pi | `~/.pi/agent/APPEND_SYSTEM.md` | A trusted project's `.pi/APPEND_SYSTEM.md` takes precedence. `/reload` in a running session. |
 | Vibe | `~/.vibe/AGENTS.md` | Vibe's user-level instructions, read on every start. Deliberately not a custom `--agent` profile: that would need a flag in the synced `agents.json`. |
 
-Installed as of 2026-12-25 on tom-ai-machine and tom-llm-machine (all four harnesses)
-and tom-laptop-linux (Claude Code and Codex — Pi and Vibe are not installed there).
-Relay itself must be wired into each harness for the block to be useful: the Claude
-Code plugin, Codex `config.toml`, Pi `~/.pi/agent/extensions/relay`, and Vibe
-`~/.vibe/plugins/relay`.
-
-[`scripts/agent-coordination.sh`](scripts/agent-coordination.sh) holds the wording and
-fills in the hostname and peers. It only writes to harness homes that exist and skips
-files that already have the block.
-
-```sh
-sh scripts/agent-coordination.sh --check                    # what is present / missing here
-sh scripts/agent-coordination.sh                            # install where missing
-ssh tom@tom-llm-machine 'sh -s -- --check' < scripts/agent-coordination.sh
-ssh tom@tom-llm-machine 'sh -s' < scripts/agent-coordination.sh
-```
-
-Re-run it whenever:
-
-- **a harness is installed on a machine** (e.g. Pi or Vibe on the laptop),
-- **a new Claude config dir or account** is added (add the dir to the script's loop),
-- **a new harness** is added to `agents.json` (add its global file to the script and this table),
-- **a machine joins or leaves the fleet** (update the hostname/peer list in the script, then
-  replace the block everywhere),
-- **the wording changes**: delete the old `# Switchboard coordination` block from each file
-  above, then run it on every machine.
-
-Running sessions keep the old instructions until they restart.
+Run it again after installing a harness. A harness that isn't in the table needs its global file
+added to the script. To change the wording, edit the text on each machine, delete the old
+`# Switchboard coordination` block from each file above, then run the script. Running sessions keep
+the old instructions until they restart.
 
 ## Serving it over the tailnet
 
@@ -522,13 +508,18 @@ packages/web    React + Vite + Tailwind static client (xterm.js)
   src/components/         session list, terminal, modals, banners
   acceptance/             browser-driven acceptance
 
-scripts/agent-coordination.sh   installs the fleet coordination block into each harness's global instructions
+scripts/agent-coordination.sh   installs this machine's coordination block into each harness's global instructions
+scripts/agent-coordination.example.md   a starting point for that block
 ```
 
 ## Linux session recovery
 
-An opt-in tmux backend, which all three Linux hosts in this fleet use, retains agents across HTTP daemon restarts. It requires
+An opt-in tmux backend retains agents across HTTP daemon restarts. It requires
 an independently supervised tmux owner and per-session systemd user scopes. See
 [LINUX-SESSIONS.md](LINUX-SESSIONS.md) for configuration, display guarantees and offline
 recovery.
 The default/direct backend and Windows still terminate sessions during shutdown.
+
+## License
+
+[MIT](LICENSE)
