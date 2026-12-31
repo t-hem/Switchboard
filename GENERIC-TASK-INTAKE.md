@@ -112,6 +112,7 @@ A sandbox profile lives in the worker's `host.json`:
 - **`files`** are copied into the private home at launch. **`env`** adds variables; in `PATH`, `{path}` stands for the default one, which has Node. The task can read both, so put no secrets in them.
 - **`helper`** is the sandbox's only way to a model. It runs outside, with your session's access. It gets a private folder and a shared one the sandbox can read, listens on `{shared}/proxy.sock` as an HTTP proxy, and prints `ready`. If it can't start, it prints one line saying why. Its stderr goes to the journal under `switchboard-sandbox`. When it stops, the task ends.
 - **`memoryGB`** (default 8) limits the whole session's memory, including files in its `/tmp` and private home. At the limit, the kernel ends processes in that session only.
+- A sandboxed task and its helper always run at a lower CPU priority (`nice` 10). They slow down before anything else does when the machine is busy.
 
 ## Optional application integrations
 

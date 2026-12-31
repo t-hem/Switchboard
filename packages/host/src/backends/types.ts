@@ -12,7 +12,10 @@ export type SpawnRequest = {
    * the ready-made SWITCHBOARD_MCP_AUTHORIZATION header value.
    */
   mcpToken?: string;
-  /** Limits on everything the session runs together, which includes what it writes to a tmpfs. */
+  /**
+   * Limits on everything the session runs together, which includes what it writes to a tmpfs.
+   * A session with limits also runs at a lower CPU priority.
+   */
   limits?: { memoryGB: number; tasks: number };
 };
 
