@@ -449,9 +449,16 @@ raises a desktop notification. A daemon that is simply absent shows up in the cl
 a host that is offline, with no reason given.
 
 `scripts/switchboard-chrome-memory.service` is an optional user service for the Linux machine you
-open Switchboard on. It logs Chrome's memory use to the journal every hour, with a `WARNING` line when
-the Switchboard page passes 750 MB. Chrome does not say which page that is, so the script takes the page that
-was busiest over the last day, among those open for at least 12 hours.
+open Switchboard on. It logs the memory use of the Switchboard window to the journal every hour, with a
+`WARNING` line when that stays above 1500 MB for half an hour. To tell the window from the rest of Chrome, start it
+with a profile folder of its own:
+
+```bash
+google-chrome --user-data-dir="$HOME/.config/switchboard-pwa" --app=https://<machine>.<tailnet>.ts.net/
+```
+
+That profile starts empty, so add your hosts again in *Settings*. Links you click in the window open in
+the same profile. To use another folder, give it as an argument to `scripts/chrome-memory.py` in the service.
 
 ## Testing
 
