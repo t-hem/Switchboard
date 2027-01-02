@@ -1,5 +1,5 @@
 [Unit]
-Description=Log Chrome memory use, to spot a leak in the Switchboard window
+Description=Log the memory use of the Switchboard app window, to spot a leak
 
 [Service]
 ExecStart=/usr/bin/python3 %h/Switchboard/scripts/chrome-memory.py
