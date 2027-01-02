@@ -450,7 +450,8 @@ a host that is offline, with no reason given.
 
 `scripts/switchboard-chrome-memory.service` is an optional user service for the Linux machine you
 open Switchboard on. It logs Chrome's memory use to the journal every hour, with a `WARNING` line when
-a process passes 750 MB, to show whether growth is in the Switchboard window or elsewhere in Chrome.
+the Switchboard page passes 750 MB. Chrome does not say which page that is, so the script takes the page that
+was busiest over the last day, among those open for at least 12 hours.
 
 ## Testing
 
